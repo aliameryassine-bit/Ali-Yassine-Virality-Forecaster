@@ -8,7 +8,7 @@ Estimate how a TikTok, Instagram Reel, YouTube Short or Snapchat Spotlight post 
 
 ## What would I change before posting?
 
-The sample account has 40 fictional coffee videos. A typical post gets about 7,190 views. The draft has a strong opening, but at 0:09 the viewer spends six seconds watching a demonstration without a new instruction.
+The [basic example](#try-the-example) uses 40 fictional coffee videos and the original forecast without creator matching. A typical post gets about 7,190 views. The draft has a strong opening, but at 0:09 the viewer spends six seconds watching a demonstration without a new instruction.
 
 | Seven-day outcome | Draft forecast | Account base rate |
 |---|---:|---:|
@@ -22,13 +22,14 @@ The forecast median is **8,600 views** with an 80% interval of **3,300 to 18,000
 
 The first edit to try is cutting the six-second stretch to two seconds. If that moves the hold score from 4.5 to 5.5, the model increases the chance of hitting 10K by 2.0 percentage points. Improving the first frame from 5.5 to 6 moves it by 1.2 points in a separate scenario. Both estimates depend on the assumed scores. Test one change at a time to measure what works.
 
-## What changed in 0.3.0
+## What changed in 0.4.0
 
-- **Better day-one TikTok updates.** For a seven-day forecast with at least ten comparable posts, the update gives more weight to how videos with similar early views grew.
-- **Test your own history.** Import first-hour, three-hour or first-day views in one CSV. Replay past updates without changing the saved forecasts or calibration.
-- **Check the limits.** The blind comparison flags inconclusive rankings. A creative suggestion can still help you plan an edit when the numbers give no clear winner.
+- **Learn from this account.** For seven-day TikTok views, recent results and similar earlier videos can move a draft forecast up or down. See the nearest examples, how the median changed and whether the method worked on previous posts.
+- **Compare footage and sound locally.** Index past clips by ID. The model uses visual and audio similarity in the forecast only when it has beaten both simpler approaches in past replays on the account.
+- **Check retention and repeat topics.** Get second-by-second estimates when the account supplies enough measured retention curves. See how often related text or music appeared in the latest ten posts versus the ten before them.
+- **Update from two readings.** Compare how the post grew between two measurements, using first-day engagement counts when available. Scoring final results automatically refreshes future judge reliability after five distinct scorable posts.
 
-Existing account folders work as they are. Previously issued forecasts keep their original numbers. [See the validation results](benchmarks/README.md) or [try a replay](#test-your-own-day-one-updates).
+Existing account folders work as they are. Rebuild the profile when new posts mature. Previously issued forecasts keep their original numbers. [Check your own account](#test-the-creator-model) or [read the validation results](benchmarks/README.md).
 
 ## Install
 
@@ -65,6 +66,7 @@ Try a question like one of these.
 - "Here's my script for tomorrow's Reel. What will hurt it?"
 - "Posted an hour ago, 1.4K views and 22 shares. Is it taking off?"
 - "It finished the week at 18,400 views." (scores the forecast)
+- "Do my past posts help predict my next TikTok? Here are the dates, captions, lengths and seven-day results."
 - "Here are my last 30 videos and their views. How accurate are you, compared with Higgsfield?"
 
 The skill keeps a small data folder per account (`virality-data/`). In temporary sessions it exports a private archive. Bring it back next time to keep your history.
@@ -84,6 +86,29 @@ python3 "$VF" rank --data "$D" --pairs examples/pairs_sample.json
 
 For a real account, keep the default seven-day maturity filter unless you have another consistent outcome horizon. Omit `--no-log` to record a real forecast. See [accepted formats and examples](skills/virality-forecaster/references/data-formats.md) for CSV columns, judge files, checkpoints and goals.
 
+## Test the creator model
+
+Start with the [fictional 40-post export](examples/creator_history.csv). It includes publication dates, captions, durations, views, early readings and measured retention examples. Replace it with one account's own organic TikToks up to 60 seconds long. Use the same seven-day horizon for every final count.
+
+```sh
+VF=skills/virality-forecaster/scripts/vforecast.py
+D=virality-data/example-creator
+python3 "$VF" profile --data "$D" --platform tiktok --history examples/creator_history.csv
+python3 "$VF" backtest-drafts --data "$D"
+python3 "$VF" forecast --data "$D" --judge examples/judge_sample.json --goal 10K --no-log
+python3 "$VF" backtest-nowcast --data "$D" --age-min 1440
+```
+
+The example forecast moves from 8,600 to 6,200 median views, with an 18% chance of reaching 10K against a 28% base rate. The draft replay has only 29 eligible cases. Mean absolute log error falls from 0.21500 to 0.20612 with the judgment held neutral. On 34 day-one updates, the extra early reading makes error worse, from 0.0860 to 0.0919. For this example prefer `nowcast --growth-start off`. Add `--no-creator` to a draft forecast to compare with the original method.
+
+For a real account, use a unique ID per video. Optionally put past videos named `<video_id>.mp4` in one folder and run the first command below. Run the second for the draft, replacing `my-draft` with its judgment ID. Then rerun the replay and forecast. Keep the data private.
+
+```sh
+AV=skills/virality-forecaster/scripts/analyze_video.py
+python3 "$AV" --index-dir videos --out "$D/analysis"
+python3 "$AV" draft.mp4 --out "$D/analysis/my-draft" --transcribe off
+```
+
 ## Test your own day-one updates
 
 Start with the [fictional 20-post CSV](examples/checkpoints_sample.csv). For your account, use a fresh folder and replace the sample with dated rows for the same creator. Put cumulative first-day plays in `views_24h` and the seven-day total in `views`.
@@ -94,6 +119,8 @@ D=virality-data/example-updates
 python3 "$VF" profile --data "$D" --platform tiktok --history examples/checkpoints_sample.csv
 python3 "$VF" backtest-nowcast --data "$D" --age-min 1440
 ```
+
+For two readings, add an observed posting-date count in `views_day0`. If you have precise one-hour or three-hour counts instead, use `views_1h` or `views_3h` with `--growth-start 60` or `--growth-start 180`. Use the same option on the live update. Leave unobserved values blank.
 
 The example has 15 eligible updates. The first five establish history. The report compares errors on the same posts, checks how often the 80% range held and penalizes unnecessarily wide ranges. A replay uses only earlier settled outcomes. It leaves forecasts and calibration untouched.
 
@@ -109,11 +136,19 @@ Claude supplies the judgments. The script calculates the probabilities. Read the
 
 ## How accurate is it?
 
-**After posting**, we tested day-one to day-seven updates on 109,676 TikToks from 1,434 creators held out of development. Average absolute error on log-transformed view counts fell **9.7%** against 0.2.0. The 80% ranges covered **80.5%** of results, previously 87.9%. Error fell for 914 creators. The test used daily observations, so exact elapsed hours vary.
+On a separate group of TikTok creators excluded from development, we compared 0.4.0 and 0.3.0 on the same posts. These are reductions in mean absolute error on log-transformed seven-day views.
 
-**Before posting**, a separate blind review of 40 food TikToks ranked 44% of untied video pairs correctly. The rank correlation was −0.18 with a 95% interval from −0.45 to +0.12. This single-account sample gave no clear evidence that the rubric could pick a winner. Treat the starting correlation of 0.25 as an assumption and check it on your own posts.
+| Forecast | Posts | Creators | Error reduction |
+|---|---:|---:|---:|
+| Before posting, neutral judgment | 45,451 | 2,310 | 3.11% |
+| Day-one update, all eligible posts | 45,453 | 2,533 | 2.43% |
+| Day-one subset with two usable readings and enough matches | 32,081 | 2,100 | 3.84% |
 
-[Read the two protocols, limitations and reproduction steps](benchmarks/README.md). [Simulations](skills/virality-forecaster/references/methodology.md#9-what-simulation-shows) check the arithmetic under stated assumptions.
+**Most of the gain before posting came from history.** A simpler history-only correction produced almost identical error. When two posts were given exactly the same history, the model ranked them correctly 53.93% of the time across 162,719 pairs, giving half credit for predicted ties. This is a weak signal for choosing between videos. The large panel has text, duration and music IDs but no footage. The daily observations do not establish exact hourly performance.
+
+In a separate retrospective check on 40 food clips from one account, the combination of frozen creative judgments, history and optional media matching ranked 54% of untied pairs correctly, up from 44% for the judgments alone. The result remains inconclusive. Use the creator's own scoreboard to check real logged forecasts.
+
+[Read the protocols, limitations and reproduction steps](benchmarks/README.md). [Simulations](skills/virality-forecaster/references/methodology.md#9-what-simulation-shows) check the arithmetic under stated assumptions.
 
 ### Does it beat Higgsfield?
 
@@ -138,13 +173,13 @@ python skills/virality-forecaster/scripts/vforecast.py selftest   # quick statis
 
 Skill test cases for `claude plugin eval` are in `skills/virality-forecaster/evals/`.
 
-After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.3.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
+After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.4.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
 
 ```
 .claude-plugin/          plugin and marketplace manifests (Claude Code)
 skills/virality-forecaster/
   SKILL.md               instructions Claude follows
-  scripts/               analyze_video.py, vforecast.py
+  scripts/               analyze_video.py, creator_model.py, vforecast.py
   references/            rubric, data formats, methodology, evidence
   evals/                 test cases
 examples/                sample history, judge file and pairs file

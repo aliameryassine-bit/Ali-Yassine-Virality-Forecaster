@@ -8,6 +8,7 @@ things that matter for a scroll-stopping judgment and writes them to disk:
   hook_sheet.jpg      dense contact sheet of the first seconds (the hook)
   timeline_sheet.jpg  evenly spaced frames across the whole video
   frames/             individual frames at higher resolution (read on-screen text)
+  features.json       compact visual and audio measurements for local comparisons
   analysis.json       pacing (cuts and abrupt changes), motion, audio envelope, transcript, flags
 
 Usage:
@@ -331,6 +332,36 @@ def motion_stats(frames, fps):
 
 
 # ----------------------------------------------------------------------------- audio
+def visual_features(video, limit):
+    """Sample coarse RGB layout and change over time, independent of resolution."""
+    import numpy as np
+    cmd = ["ffmpeg", "-v", "error", "-t", f"{limit:.3f}", "-i", str(video), "-an",
+           "-vf", "fps=4,scale=12:12:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    code, raw, _ = run(cmd, binary_out=True)
+    count = len(raw) // (12 * 12 * 3)
+    if code or count < 2:
+        return None, []
+    rgb = np.frombuffer(raw, np.uint8, count=count * 432).reshape(-1, 12, 12, 3).astype(float) / 255
+    tiles = rgb.reshape(-1, 3, 4, 3, 4, 3).mean(axis=(2, 4))
+    change = np.abs(np.diff(rgb, axis=0)).mean(axis=(1, 2, 3))
+    signature = np.concatenate([tiles[:8].mean(axis=0).ravel(), tiles.mean(axis=0).ravel(),
+                                [min(1, 5 * change[:8].mean()), min(1, 5 * change.mean())]])
+    motion = [round(float(change[i:i+4].mean()), 4) for i in range(0, len(change), 4)]
+    return signature.round(4).tolist(), motion
+
+
+def extract_features(video, meta, limit, audio, transcript):
+    visual, motion = visual_features(video, limit)
+    levels = (audio or {}).get("loudness_curve_dbfs_per_0.5s", [])
+    per_second = []
+    for i, value in enumerate(motion):
+        db = levels[2*i:2*i+2]
+        per_second.append({"second": i, "motion": value, "mean_dbfs": round(sum(db) / len(db), 1) if db else None})
+    return {"schema": 1, "duration_s": meta["duration_s"], "visual": visual,
+            "audio": (audio or {}).get("signature"), "transcript": (transcript or {}).get("text") or "",
+            "per_second": per_second}
+
+
 def audio_stats(video, limit_s):
     import numpy as np
     cmd = ["ffmpeg", "-v", "error", "-t", f"{limit_s:.3f}", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
@@ -358,7 +389,16 @@ def audio_stats(video, limit_s):
     half = 10                                           # 0.5 s of 50 ms windows
     curve = [round(float(db[i: i + half].mean()), 1) for i in range(0, len(db), half)][:240]
     gaps = [g for g in runs_below(db, threshold, 0.05, 1.0) if g[0] > 0.2][:8]
+    # Relative power in four bands plus onset, quiet time, dynamics and opening level.
+    frames = samples[:n * win].reshape(n, win)[::4]
+    spectrum = np.abs(np.fft.rfft(frames * np.hanning(win), axis=1)) ** 2
+    energy = [float(spectrum[:, start:end].sum()) for start, end in [(1, 13), (13, 50), (50, 200), (200, 401)]]
+    signature = [v / max(1e-12, sum(energy)) for v in energy]
+    signature += [min(1, onset / 3) if onset is not None else 1, float(1 - active.mean()),
+                  min(1, float(np.std(np.maximum(db, -70))) / 30),
+                  max(0, min(1, (power_db(0, 1) + 60) / 60))]
     return {
+        "signature": [round(x, 4) for x in signature],
         "mean_dbfs": power_db(0, len(samples) / 16000),
         "peak_dbfs": round(float(20 * np.log10(np.abs(samples).max() + 1e-9)), 1),
         "first_1s_dbfs": power_db(0, 1),
@@ -595,12 +635,43 @@ def objective_flags(meta, pacing, motion, audio, transcript):
 
 
 # ----------------------------------------------------------------------------- main
+def index_directory(folder, output, max_seconds):
+    """Scan only the folder explicitly supplied for indexing. Match file stems to video IDs."""
+    if not folder.is_dir():
+        sys.exit(f"Missing video folder: {folder}")
+    files = sorted(p for p in folder.iterdir() if p.suffix.lower() in {".mp4", ".mov", ".m4v", ".webm"}
+                   and p.is_file() and not p.is_symlink())
+    if not files:
+        sys.exit("No supported videos in the supplied folder.")
+    if len({p.stem.casefold() for p in files}) != len(files):
+        sys.exit("Use a unique video ID per file. Two video names share a stem.")
+    for path in files:
+        if not path.stem.strip() or path.stem in (".", "..") or any(c in path.stem for c in "/\\:"):
+            sys.exit(f"Invalid video ID: {path.name}")
+        local = output / path.stem
+        if local.is_symlink() or (local / "features.json").is_symlink():
+            sys.exit(f"Unsafe index output for {path.name}")
+    for path in files:
+        local = output / path.stem
+        meta = probe(path)
+        limit = min(meta["duration_s"] or max_seconds, max_seconds)
+        sound = audio_stats(path, limit) if meta["has_audio"] else None
+        result = extract_features(path, meta, limit, sound, None)
+        if not result["visual"]:
+            sys.exit(f"Could not index {path.name}. Check that the file can be decoded.")
+        local.mkdir(parents=True, exist_ok=True)
+        (local / "features.json").write_text(json.dumps(result), encoding="utf-8")
+    print(f"INDEX  {len(files)} videos under {output}. No transcription or frame sheets.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Extract judgeable evidence from a short video.")
     ap.add_argument("video", nargs="?", help="path to the video file")
     ap.add_argument("--out", help="output directory (default: <video name>_analysis next to the video)")
+    ap.add_argument("--features-only", action="store_true", help="index a historical video without sheets")
+    ap.add_argument("--index-dir", type=Path, help="offline batch index of videos named after their IDs")
     ap.add_argument("--check", action="store_true", help="report available dependencies and exit")
-    ap.add_argument("--transcribe", choices=["auto", "off"], default="auto")
+    ap.add_argument("--transcribe", choices=["auto", "off"])
     ap.add_argument("--whisper-model", default="base",
                     help="whisper model size: tiny, base (default) or small; small is slower and better, "
                          "worth it for languages other than English")
@@ -614,13 +685,19 @@ def main():
     if args.check:
         print_environment(env)
         sys.exit(0 if env["ready"] else 1)
-    if not args.video:
+    if not args.video and not args.index_dir:
         ap.error("give a video path, or use --check")
     if not math.isfinite(args.max_seconds) or args.max_seconds <= 0 or args.timeline_frames < 0:
         ap.error("use positive --max-seconds and a nonnegative --timeline-frames count")
     if not env["ready"]:
         print_environment(env)
         sys.exit(1)
+    if args.index_dir:
+        if args.video or not args.out or args.transcript_file or args.transcribe == "auto":
+            ap.error("Use --index-dir VIDEO_FOLDER --out ACCOUNT/analysis for an offline batch.")
+        index_directory(args.index_dir.expanduser(), Path(args.out).expanduser(), args.max_seconds)
+        return
+    args.transcribe = args.transcribe or ("off" if args.features_only else "auto")
 
     import numpy as np  # noqa: F401  (availability verified above)
 
@@ -629,7 +706,7 @@ def main():
         sys.exit(f"File not found: {video}")
     out = Path(args.out).expanduser() if args.out else video.with_name(video.stem + "_analysis")
     frames_dir = out / "frames"
-    frames_dir.mkdir(parents=True, exist_ok=True)
+    (out if args.features_only else frames_dir).mkdir(parents=True, exist_ok=True)
 
     meta = probe(video)
     duration = meta["duration_s"]
@@ -641,35 +718,36 @@ def main():
     meta["analyzed_seconds"] = round(limit, 2)
     last_t = max(0.0, limit - 0.12)
 
-    # hook frames
-    hook_frames, hook_labels = [], []
-    for t in [t for t in HOOK_TIMES if t <= last_t] or [0.0]:
-        path = frames_dir / f"hook_{t:05.2f}s.jpg"
-        if extract_frame(video, t, path):
-            hook_frames.append(path)
-            hook_labels.append(f"{t:.2f}s")
-    # timeline frames
-    n_timeline = args.timeline_frames or int(min(18, max(8, round(limit / 2.5))))
-    if limit < 4:
-        n_timeline = max(3, int(limit * 2))
-    times = [round(i * last_t / (n_timeline - 1), 2) for i in range(n_timeline)] if n_timeline > 1 else [0.0]
-    tl_frames, tl_labels = [], []
-    for t in times:
-        path = frames_dir / f"t_{t:07.2f}s.jpg"
-        if extract_frame(video, t, path):
-            tl_frames.append(path)
-            tl_labels.append(f"{t:.1f}s")
-    if not hook_frames and not tl_frames:
-        sys.exit("ffmpeg could not decode any frame from this file.")
-    hook_sheet = contact_sheet(hook_frames, hook_labels, out / "hook_sheet.jpg")
-    timeline_sheet = contact_sheet(tl_frames, tl_labels, out / "timeline_sheet.jpg")
+    if not args.features_only:
+        # hook frames
+        hook_frames, hook_labels = [], []
+        for t in [t for t in HOOK_TIMES if t <= last_t] or [0.0]:
+            path = frames_dir / f"hook_{t:05.2f}s.jpg"
+            if extract_frame(video, t, path):
+                hook_frames.append(path)
+                hook_labels.append(f"{t:.2f}s")
+        # timeline frames
+        n_timeline = args.timeline_frames or int(min(18, max(8, round(limit / 2.5))))
+        if limit < 4:
+            n_timeline = max(3, int(limit * 2))
+        times = [round(i * last_t / (n_timeline - 1), 2) for i in range(n_timeline)] if n_timeline > 1 else [0.0]
+        tl_frames, tl_labels = [], []
+        for t in times:
+            path = frames_dir / f"t_{t:07.2f}s.jpg"
+            if extract_frame(video, t, path):
+                tl_frames.append(path)
+                tl_labels.append(f"{t:.1f}s")
+        if not hook_frames and not tl_frames:
+            sys.exit("ffmpeg could not decode any frame from this file.")
+        hook_sheet = contact_sheet(hook_frames, hook_labels, out / "hook_sheet.jpg")
+        timeline_sheet = contact_sheet(tl_frames, tl_labels, out / "timeline_sheet.jpg")
 
-    cuts = scene_cuts(video, limit)
-    pacing = pacing_stats(cuts, abrupt_changes(video, meta, limit), limit)
-    frames, fps = lowres_frames(video, meta, limit)
-    motion = motion_stats(frames, fps) if frames is not None else None
-    if motion and duration > limit:
-        motion["loop_similarity"] = None
+        cuts = scene_cuts(video, limit)
+        pacing = pacing_stats(cuts, abrupt_changes(video, meta, limit), limit)
+        frames, fps = lowres_frames(video, meta, limit)
+        motion = motion_stats(frames, fps) if frames is not None else None
+        if motion and duration > limit:
+            motion["loop_similarity"] = None
     audio = audio_stats(video, limit) if meta["has_audio"] else None
 
     transcript = None
@@ -689,7 +767,13 @@ def main():
     elif audio and audio["is_effectively_silent"]:
         notes.append("audio below the activity threshold. Transcription skipped.")
 
+    features = extract_features(video, meta, limit, audio, transcript)
+    (out / "features.json").write_text(json.dumps(features, ensure_ascii=False), encoding="utf-8")
+    if args.features_only:
+        print(f"FEATURES  {video.name} -> {out / 'features.json'}")
+        return
     result = {
+        "features": features,
         "video": dict(meta, path=str(video)),
         "sheets": {
             "hook_sheet": str(hook_sheet) if hook_sheet else None,

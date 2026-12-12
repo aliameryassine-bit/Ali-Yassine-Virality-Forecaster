@@ -61,7 +61,7 @@ The distribution of past `rp` values gives the model base rates before consideri
 
 ## 4. From signal to forecast
 
-The signal and the outcome are modelled as jointly normal with correlation `r`, the judge's reliability, after both are put on a bell-curve scale. Given the signal, the outcome's position is then normal with mean `r * z` and variance `1 - r^2`.
+The signal and the outcome are modelled as jointly normal with correlation `r`, the judge's reliability, after both are put on a bell-curve scale. The starting distribution has mean `r * z` and variance `1 - r^2`. For eligible TikTok views the creator adjustment below shifts that mean.
 
 - The chance of reaching a threshold is the upper tail beyond its position in the account's distribution. For a count goal G, transform it as `log10(G + 1) - baseline_latent`. For a multiple k, set G to k times the original baseline. The same thresholds drive the printed odds and outcome checks.
 - The range comes from mapping the 10th, 25th, 50th, 75th and 90th percentiles of that distribution back through the account's quantile function.
@@ -70,12 +70,33 @@ The signal and the outcome are modelled as jointly normal with correlation `r`, 
 
 For `--edits`, apply each proposed change separately to the original judgment and recompute the forecast with the same reliability and baseline. Sort by the change in percentage points on the view goal or, without a goal, on beating baseline. A proposed shift in a sub-score is subjective. Testing it on viewers is the way to measure its effect. Use `--set` for combined changes.
 
+### Creator adjustment before posting
+
+For a finished organic TikTok, estimate a local correction to the seven-day view forecast. Use a dated, settled history, a 10-post window and a distinct draft ID. The draft and the latest 10–30 usable posts need positive durations up to 60 seconds. Missing evidence, a zero reliability estimate, `--no-creator`, or a fitted external blend in use leaves the original estimate intact. The skill fits the following model using only this account.
+
+1. For the last 30 log counts at most, subtract the median of the latest ten. Divide by the larger of 0.16 and 1.4826 times the median absolute deviation of the full group. Clip to ±2. Call these values `u`.
+2. Measure similarity by adding up to 0.25 for nearby durations, Jaccard similarity of case-folded word sets from the caption, visible text and transcript, and 0.6 for an identical known music ID. The length term is `0.25 exp(−5 |log10((draft seconds + 1)/(prior seconds + 1))|)`.
+3. For each post use `w = exp(6 × (similarity − maximum similarity))`. The fitted shift is `0.65 median(u) + 0.70 Σ[w × (u − mean(u))] / (Σw + 3)`, capped at ±0.85. The first term estimates drift between two history windows. The second shrinks sparse matches toward zero and vanishes for equal weights. The three IDs shown are examples from the fit.
+4. Add the selected shift to `r * z` for the median, ranges and event probabilities. Keep base rates, thresholds and judge reliability unchanged. Hold this shift fixed in edit scenarios. Re-analyze an actual new cut.
+
+The optional media model adds up to 0.45 per shared channel, using `0.45 exp(−7 × mean absolute feature distance)`. Visual measurements summarize opening and overall RGB layout on a 3×3 grid and motion at four samples per second. Audio measurements summarize energy in four bands, level, variability, onset and quiet time. These measurements cannot establish topic, emotion or a viewer's reaction.
+
+`backtest-drafts` rebuilds the distribution and local fit for each eligible post. Only outcomes that settled strictly before publication enter the fit or select the method. Both sides use a neutral judgment. If the simpler adjustment fails to reduce absolute log error over the last 30 eligible replays, revert to the original estimate. Before 30 cases it is provisional. The media model needs measurements on the draft and at least 10 prior posts. It must beat both simpler options on at least 15 matched replays in the latest 30, comparing total absolute log error. The scoreboard separately compares the actual logged forecast with its stored unadjusted median on matched posts.
+
+### Retention and repeated topics
+
+When measured curves exist for at least five of the recent comparable posts with durations from 0.8 to 1.25 times the draft's duration, use up to ten nearest examples. Estimate a weighted mean at each second using the same examples throughout, stopping at the shortest available curve or the end of the draft. The largest estimated one-second decline is a prompt for inspection. No historical curves means no numerical retention estimate. This feature has no independent accuracy test.
+
+Compare the latest ten posts with the preceding ten for shared music IDs or word-set overlap of at least 0.25. These account counts and the retention summary add no extra term to the view forecast. Check external evidence separately for platform trends.
+
 ## 5. Reliability
 
 - Starting values are assumptions: 0.25 for counts and engagement ratios, 0.35 for retention measures (hook rate, completion rate, average watch share). They are deliberately modest. Trained models reach rank correlations around 0.6 to 0.7 on large datasets (see `evidence.md`), but those models learned from over a hundred thousand labelled videos and predict across creators. An untrained judge predicting how one creator's video deviates from that creator's own norm should be assumed much weaker until measured.
 - The starting value counts as 20 observations. Measured rank correlations from blind backtests and from resolved live forecasts are averaged with it, weighted by sample size, on the Fisher scale: `r = tanh((20 * atanh(r0) + n_b * atanh(r_b) + n_l * atanh(r_l)) / (20 + n_b + n_l))`. A source needs at least 5 scored videos to count. The result is limited to 0 to 0.9.
 - Judgments made from a script or storyboard are multiplied by 0.6, another assumption.
 - Underestimating reliability costs sharpness but keeps the odds honest. Overestimating it produces confident forecasts that fail, which is the worse error, so every default leans low.
+
+After `resolve`, recompute the live correlation for each affected target with at least five distinct scorable pre-publication forecasts. Keep the latest scored forecast per video. The signal used for reliability is the judgment before the creator shift. If the correlation becomes undefined, remove the live contribution. This affects future forecasts only.
 
 ## 6. Ranking variants
 
@@ -93,6 +114,14 @@ Early and final popularity are close to linearly related on a log scale, which i
 - At each percentile, combine 75% of the current log count plus that growth with 25% of the regression estimate on the same log scale, floored at the current count. Invert this same curve for target probabilities. The weight was selected on a separate development group. See [the evidence notes](evidence.md) for what was tested. Earlier updates and other platforms keep the regression.
 - The forecast never goes below the views already counted. Reuse the pre-post baseline and view goal when available. A corrected snapshot replaces the same age for the same video. Recomputing a checkpoint replaces its open estimate.
 - Report interval coverage by age and show the number of unique posts. Multiple checkpoints of one video share a final count and are dependent.
+
+### Two readings for a day-one update
+
+At 1,440 minutes on the seven-day TikTok profile, pair a posting-date observation with the day-one count. Alternatively choose an exact 60- or 180-minute first observation with `--growth-start`. Require the same pair on the current video and at least ten past posts. Skip missing or decreasing pairs. Without enough pairs, or with `--growth-start off`, keep the update above.
+
+For up to 120 recent matched posts, compare log day-one views and log growth between readings with weights 2 and 3. Optionally compare log ratios for likes, shares plus saves, and comments with weights 0.6, 0.35 and 0.15. Use base-10 logs with one added to each count. Require complete data for each included channel across the matched set. Use the nearest `floor(n^0.6)` examples by weighted absolute distance, constrained to 5–20 plus ties.
+
+Let `P(q)` be the original day-one log forecast at quantile q and `N(q)` the log of current views plus one, increased by the matched day-one to final log growth quantile. The new estimate is `0.5 × (P(q) + N(q)) + 0.2 × (N(0.5) − P(0.5))`, floored at the current log count. This moves the median 70% of the way to the neighbor median and averages the two spreads. Use the same curve for probabilities. Only the posting-date and day-one combination has a large public test, with calendar observations.
 
 ### Historical replay
 

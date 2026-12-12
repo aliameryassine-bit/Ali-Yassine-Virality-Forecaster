@@ -18,6 +18,8 @@ One JSON file per judged video. Only `subscores` is required; everything else ma
   "video_id": "draft-moka-pot-myth",
   "input": "video",
   "platform": "tiktok",
+  "duration_s": 22,
+  "caption": "Stop doing this with your moka pot",
   "audience": "home coffee beginners who own basic gear",
   "description": "22-second talking-head plus b-roll: claims the burnt taste is a heat problem, shows the fix, ends on a taste test.",
   "hook_summary": "0.0s close-up of a sputtering moka pot, text 'You're burning it', first words 'Your moka pot isn't bad, you are'.",
@@ -54,6 +56,7 @@ One JSON file per judged video. Only `subscores` is required; everything else ma
 |---|---|
 | `video_id` | Give each post one stable, unique ID. Avoid slashes, colons, control characters and path components. |
 | `input` | `video` (default), `script` or `storyboard`. Anything but `video` discounts the judgment's reliability. |
+| `duration_s`, `caption`, `on_screen_text`, `transcript`, `music_id` | Optional original creative data. The first judge supplies these fields for matching. Use the ID of the actual sound. Leave unknown fields out. |
 | `description`, `hook_summary` | Stored in the library card so the video can serve as an anchor later. Write them so a judge who has not seen the video can picture it. |
 | `subscores` | 1 to 7, half points allowed, as defined in `rubric.md`. Missing dimensions are skipped and the weights are renormalised. |
 | `reasons` | Evidence per dimension. Not used by the script; used by you in the report. |
@@ -104,9 +107,16 @@ Use one row per published post from one account and platform at a consistent hor
 | `completion_rate` | completion_rate, completion rate, watched full video, watched full video (%), full watch rate |
 | `hook_rate` | hook_rate, hook rate, 3s view rate, 3-second view rate, stayed to watch, viewed vs swiped away, thumbstop rate |
 | `caption` | caption, title, description, video title, post caption |
+| `on_screen_text`, `transcript`, `music_id` | on_screen_text or sticker_text, transcript, music_id or sound_id |
+| `retention_pct` | Optional quoted JSON array of 2–61 measured percentages from 0 to 100, one per second starting at zero, e.g. `"[100,83,72,65]"` |
+| `views_1h`, `views_3h`, `views_24h` | Cumulative plays at exactly 60, 180 and 1,440 minutes when available |
+| `views_day0` | Separate posting-date observation before the day-one reading. Use the same daily sampling convention for the entire account. |
+| `likes_24h`, `comments_24h`, `shares_24h`, `saves_24h` | Cumulative counts at the day-one checkpoint. Final engagement belongs in the unsuffixed fields. |
 | `video_path` | video_path, file, path, video file, filename |
 
 A row such as `clip01,2025-01-03,3530,4210` under `video_id,posted_at,views_24h,views` records 3,530 views at 24 hours and 4,210 at the agreed final horizon. Keep missing checkpoints blank. A logged snapshot overrides an imported count for the same ID and minute. Use `--map views_24h="24 hour plays"` to match another header. The replay command reads both sources without changing either.
+
+For automatic creator comparisons use one dated row per organic TikTok, seven-day `views`, duration in (0, 60] seconds and a default window of 10. Include the original caption and other creative fields where available. To index earlier media, name each file after its exact `video_id`, for example `clip01.mp4`. Run `analyze_video.py --index-dir videos --out D/analysis` on a single directory of MP4, MOV, M4V or WebM files. This replaces each matching `features.json` without transcription. A single clip can instead use `analyze_video.py clip01.mp4 --features-only --out D/analysis/clip01` with an optional `--transcript-file`. A duration and transcript supplied directly take precedence over indexed fields.
 
 Add a pre-publication predictor score in a separate column such as `higgsfield_score`. Keep filenames, paths and captions free of performance clues. Use absolute local video paths for blind comparisons. Keep at least two older eligible results before the first video you want to score. Rebuilding the queue after the history or mapping changes archives old judgments separately.
 
@@ -136,7 +146,6 @@ Pass one or several to `forecast --target`, comma-separated. Numeric estimates f
 Count targets get the "2x / 3x / 10x the baseline" questions. Rates and ratios get "beats the baseline" and "top quarter" only.
 
 ## 5. The data folder
-6. View goals, edits and checkpoints
 
 ```
 virality-data/<account>-<platform>/
@@ -147,7 +156,8 @@ virality-data/<account>-<platform>/
   snapshots.csv        early metrics logged with `snapshot`
   library/<video_id>/card.json   judged videos: description, sub-scores, outcome
   judgments/           your judge files (a convention, not required)
-  analysis/<video_id>/ output of analyze_video.py (a convention, not required)
+  analysis/<video_id>/features.json   optional local measurements for matching
+  analysis/<video_id>/        other analysis outputs and sheets
   blind/               backtest queue, key and blind judgments
 ```
 
@@ -158,4 +168,6 @@ By default `export` leaves out common media files. The archive can include trans
 - Use `forecast --goal 10K` for the event `views_ge_10000`. Find its odds in `p`, model base rate in `base`, raw threshold in `thresholds.counts` and outcome after resolution in `actual.hits`. Use a positive whole number. Include `views` among the targets.
 - With `--edits`, read the first judge's fixes and test each proposed score individually across the judges. The `edits` array is sorted by `delta_pp` (percentage points). The event is the view goal or `above_baseline`. Use repeated `--set` to model multiple changes together. Both modes are previews. Only the original forecast belongs in the scoring log.
 - Use `snapshot --age-min 60 --views 1.4K` for a checkpoint. Supplying the same ID and age corrects the count and retains metrics left unspecified. Rerun `nowcast` after a correction. With five or more comparable posts, it inherits the original baseline and goal. Use `nowcast --goal 20K` to specify another goal for that update.
+- Use `--growth-start day0` (default), `60` or `180` on both `backtest-nowcast` and `nowcast` to choose which reading to pair with day one. A posting-day count can be logged with `snapshot --age-min 1440 --views 8000 --views-day0 3500`. Use a separate snapshot per exact hourly checkpoint. `--growth-start off` disables the two-reading adjustment.
+- Supply `resolve --posted-at YYYY-MM-DD` when the date is known. Missing creative fields are filled from the logged draft when available. Rebuild the profile from a corrected export if the posted version changed. A complete example CSV is available in [the repository](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/blob/main/examples/creator_history.csv).
 - When upgrading from 0.1, run `profile --data D` to refresh the distribution from existing history. Past recorded probabilities stay as issued. Re-resolving a legacy record uses the advertised raw multiple and the original stored baseline.

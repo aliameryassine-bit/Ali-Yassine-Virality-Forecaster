@@ -2,6 +2,13 @@
 
 Use this when a user asks how accurate a prediction can be, why the forecast is so cautious, or how this compares with a tool that prints a virality score. Keep the results of this project separate from published studies.
 
+## Project results for 0.4.0
+
+- **Pre-publication level.** In a separate TikTok sample, the new forecast reduced mean absolute log error by 3.11% relative to 0.3.0 on 45,451 posts from 2,310 creators. The judgment was neutral on both sides. A history-only correction produced nearly identical error. An improvement in view estimates does not imply reliable creative selection.
+- **Ranking.** With identical prior history for both posts, available text, sound IDs and duration helped rank 53.93% of 162,719 different-outcome pairs correctly, counting predicted ties as half. These are related posts, not randomized alternative cuts. No footage was available in this panel.
+- **Day-one updates.** Error fell by 2.43% on 45,453 updates from 2,533 creators and 3.84% on 32,081 with two usable readings and enough prior matches. The 80% interval covered 79.72% overall. The source supplies calendar observations. Exact hourly and cross-platform performance remain unknown.
+- **Video evidence.** Reusing the 40 food judgments below, the combined method ranked 54% of untied pairs correctly. The correlation was +0.11 with a 95% interval from −0.24 to +0.41. These results remain inconclusive and cannot isolate a benefit from sound or visuals. Check the creator's own recorded predictions and [validation protocols](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/main/benchmarks).
+
 ## Project results for 0.3.0
 
 - **Day-one updates.** Replaying 109,676 posts from 1,434 held-out TikTok creators reduced mean absolute log error by 9.7% against the previous regression. The 80% interval contained 80.5% of outcomes. Daily samples approximate the checkpoint age. The test used early counts alone, without a pre-publication forecast.

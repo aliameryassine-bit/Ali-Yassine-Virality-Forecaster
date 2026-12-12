@@ -18,6 +18,7 @@ Subcommands
   nowcast            update the forecast from early metrics
   resolve            record a final outcome
   scoreboard         score past forecasts against outcomes and recalibrate
+  backtest-nowcast   replay early updates in time order against known finals
   backtest-prepare   build a blind queue from history videos
   backtest-score     score blind judgments against real outcomes (+ head-to-head, stacking)
   export / import    move the data folder between sessions
@@ -46,7 +47,7 @@ try:
 except ImportError:                                    # pragma: no cover
     sys.exit("vforecast needs numpy:  pip install numpy")
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 ND = statistics.NormalDist()
 
 # ----------------------------------------------------------------------------- configuration
@@ -85,6 +86,7 @@ TARGETS = {
                             weights={"hold": .6, "rewatch_loop": .2, "stop_power": .1, "audience_fit": .1}),
 }
 SIGMA_FLOOR = {"count": (0.15, 0.25), "ratio": (0.15, 0.25), "rate01": (0.25, 0.40)}   # (n>=15, thinner history)
+CHECKPOINTS = {"views_1h": 60, "views_3h": 180, "views_24h": 1440}
 CANON = ["video_id", "posted_at", "platform", "duration_s", "views", "likes", "comments", "shares", "saves",
          "avg_watch_s", "completion_rate", "hook_rate", "caption", "video_path", "source"]
 ALIASES = {
@@ -105,6 +107,7 @@ ALIASES = {
                   "viewed vs swiped away", "thumbstop rate", "thumb-stop rate"],
     "caption": ["caption", "title", "description", "video title", "post caption"],
     "video_path": ["video_path", "file", "path", "video file", "filename"],
+    **{key: [key] for key in CHECKPOINTS},
 }
 DATE_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y %H:%M", "%d/%m/%Y",
                 "%m/%d/%Y %H:%M", "%m/%d/%Y", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%b %d, %Y", "%d %b %Y", "%B %d, %Y"]
@@ -548,7 +551,7 @@ def check_id(vid):
 
 def check_metrics(row):
     for key in ("views", "likes", "comments", "shares", "saves", "completion_rate", "hook_rate",
-                "avg_watch_s", "duration_s"):
+                "avg_watch_s", "duration_s", *CHECKPOINTS):
         raw = row.get(key)
         if raw is None or str(raw).strip().lower() in ("", "-", "n/a", "na", "none", "null", "nan"):
             continue
@@ -894,6 +897,9 @@ def make_forecast(z, r, marg, base_latent, kind, multiples=(2, 3, 10), goal=None
 
 def confidence_label(n_hist, n_obs, r, signal, blind_spots):
     reasons, level = [], "medium"
+    if r == 0:
+        level = "low"
+        reasons.append("the account's results give the judgment zero weight. Use the account base rates.")
     if n_obs < 15:
         level = "low"
         reasons.append(f"reliability is mostly a prior ({n_obs} scored forecasts on this account; 15+ needed)")
@@ -1025,7 +1031,8 @@ def cmd_status(args):
     known = sum(1 for c in cards if c.get("outcome"))
     print(f"  library: {len(cards)} judged video(s), {known} with a known outcome "
           f"(anchors need 4+, scoring on this account's own scale needs {MIN_LIBRARY}+)")
-    snaps = read_snapshots(data)
+    history = read_csv(data / "history.csv")[0] if (data / "history.csv").exists() else []
+    snaps = read_snapshots(data, history)
     print(f"  early-metric snapshots: {len(snaps)}")
     groups = {}
     for target in (prof["targets"] if prof and prof["targets"] else ["views"]):
@@ -1518,10 +1525,15 @@ SNAP_FIELDS = ["video_id", "recorded_at", "age_min", "views", "likes", "comments
                "completion_rate", "avg_watch_s"]
 
 
-def read_snapshots(data):
-    """Keep the last correction for each age, including in older append-only exports."""
+def read_snapshots(data, history=()):
+    """Merge imported checkpoints with logged corrections, preferring explicit snapshots."""
     path = data / "snapshots.csv"
     latest = {}
+    for row in history:
+        for key, minutes in CHECKPOINTS.items():
+            views = parse_num(row.get(key))
+            if views is not None:
+                latest[row["video_id"], minutes] = dict(video_id=row["video_id"], age_min=minutes, views=views)
     for row in read_csv(path)[0] if path.exists() else []:
         age, views = parse_num(row.get("age_min")), parse_num(row.get("views"))
         if age and age > 0 and views is not None and views >= 0:
@@ -1577,10 +1589,151 @@ def loglog_predict(fit, x0):
     return fit["a"] + fit["b"] * x0, fit["s"] * math.sqrt(1 + 1 / fit["n"] + lever)
 
 
+def comparable_views(snaps, finals, age, exclude=None, horizon_days=None):
+    """Choose one checkpoint per post, closest in log age as in the live update."""
+    best = {}
+    for row in snaps:
+        vid = row["video_id"]
+        minutes = parse_num(row["age_min"])
+        if vid == exclude or finals.get(vid) is None or not minutes or not age / 1.6 <= minutes <= age * 1.6:
+            continue
+        if horizon_days and minutes >= horizon_days * 1440:
+            continue
+        distance = abs(math.log(minutes / age))
+        if vid not in best or distance < best[vid][0]:
+            best[vid] = (distance, parse_num(row["views"]))
+    return {vid: (early, finals[vid]) for vid, (_, early) in best.items()
+            if early is not None and 0 <= early <= finals[vid]}
+
+
+class Nowcast:
+    """One predictive distribution for counts, intervals and target probabilities."""
+
+    def __init__(self, comps, views, age, profile, prior=None):
+        self.views = views
+        self.x = math.log10(views + 1)
+        early = [math.log10(u + 1) for u, _ in comps]
+        final = [math.log10(v + 1) for _, v in comps]
+        fit = fit_loglog(early, final)
+        self.m, self.sd = loglog_predict(fit, self.x)
+        self.df = fit["df"]
+        self.note = f"early-signal model: n={fit['n']}, slope {fit['b']:.2f}"
+        q = (prior or {}).get("quantiles") or {}
+        if q.get("p50") is not None:
+            m0 = math.log10(q["p50"] + 1)
+            s0 = max((math.log10(q["p90"] + 1) - math.log10(q["p10"] + 1)) / 2.563, 0.05)
+            w0, w1 = 1 / s0 ** 2, 1 / self.sd ** 2
+            self.m = (w0 * m0 + w1 * self.m) / (w0 + w1)
+            self.sd = math.sqrt(1 / (w0 + w1))
+            self.note += f", pre-post weight within regression {w0 / (w0 + w1):.0%}"
+
+        self.growth = []
+        if (len(comps) >= 10 and platform_key(profile.get("platform") or "") == "tiktok"
+                and profile.get("min_age_days", 7) == 7 and 1440 / 1.6 <= age <= 1440 * 1.6):
+            # Include ties at the cutoff so file order never decides which videos count.
+            distances = [abs(x - self.x) for x in early]
+            k = min(len(comps), max(20, round(len(comps) / 2)))
+            limit = sorted(distances)[k - 1]
+            self.growth = sorted(y - x for x, y, d in zip(early, final, distances) if d <= limit)
+            self.note += f", 75% weight on growth from {len(self.growth)} similar starts"
+
+    def log_quantile(self, p, regression_only=False):
+        parametric = max(self.m + t_ppf(p, self.df) * self.sd, self.x)
+        if regression_only or not self.growth:
+            return parametric
+        # Linear interpolation with order statistic i at i/(n+1), constant beyond observed ranks.
+        n = len(self.growth)
+        pos = clip((n + 1) * p - 1, 0, n - 1)
+        i = int(pos)
+        delta = self.growth[min(i + 1, n - 1)] - self.growth[i]
+        empirical = self.x + self.growth[i] + (pos - i) * delta
+        return 0.75 * empirical + 0.25 * parametric
+
+    def quantiles(self):
+        return {key: max(self.views, 10 ** self.log_quantile(p) - 1)
+                for key, p in (("p10", .1), ("p50", .5), ("p90", .9))}
+
+    def probability(self, threshold, regression_only=False):
+        if threshold <= self.views:
+            return 1.0
+        target = math.log10(threshold + 1)
+        if regression_only or not self.growth:
+            return 1 - t_cdf((target - self.m) / self.sd, self.df)
+        # Invert the same curve as the reported range. Include exact hits on a plateau.
+        lo, hi = 1e-6, 1 - 1e-6
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            if self.log_quantile(mid) < target:
+                lo = mid
+            else:
+                hi = mid
+        return 1 - (lo + hi) / 2
+
+
+def replay_nowcasts(rows, snaps, profile, age):
+    """Use only dated results whose agreed horizon passed strictly before the checkpoint."""
+    lag = profile.get("min_age_days", 7.0)
+    if not math.isfinite(age) or age <= 0 or age >= lag * 1440:
+        sys.exit("Use a positive checkpoint earlier than the final horizon. Set --min-age-days when profiling.")
+    finals = {r["video_id"]: get_target(r, "views") for r in rows}
+    pairs = comparable_views(snaps, finals, age, horizon_days=lag)
+    observed = {r["video_id"]: parse_num(r["views"]) for r in snaps if parse_num(r["age_min"]) == age}
+    dated = [(parse_posted(r.get("posted_at")), r["video_id"]) for r in rows if finals[r["video_id"]] is not None]
+    if any(date is None for date, _ in dated):
+        sys.exit("Replay needs posted_at for every final view count. Import dated history first.")
+    dated.sort()
+    earlier = []
+    cursor = 0
+    for date, vid in dated:
+        cutoff = date + dt.timedelta(minutes=age) - dt.timedelta(days=lag)
+        while cursor < len(dated) and dated[cursor][0] < cutoff:
+            previous = dated[cursor][1]
+            if previous in pairs:
+                earlier.append(pairs[previous])
+            cursor += 1
+        if observed.get(vid) is not None and len(earlier) >= 5:
+            yield vid, Nowcast(earlier, observed[vid], age, profile), finals[vid]
+
+
+def nowcast_errors(model, actual, regression_only=False):
+    """Log-scale point and central 80% interval scores. Lower errors are better."""
+    lo, med, hi = (model.log_quantile(p, regression_only) for p in (.1, .5, .9))
+    y = math.log10(actual + 1)
+    return abs(y - med), float(lo <= y <= hi), hi - lo + 10 * max(0, lo - y, y - hi)
+
+
+def cmd_backtest_nowcast(args):
+    data = data_dir(args, create=False)
+    profile = read_json(data / "profile.json") or {}
+    if not (data / "history.csv").exists() or not profile:
+        sys.exit("Run profile with dated history before replaying checkpoints.")
+    rows = read_csv(data / "history.csv")[0]
+    validate_history(rows, profile.get("platform"))
+    lag = profile.get("min_age_days", 7.0)
+    cases = list(replay_nowcasts(mature_rows(rows, lag), read_snapshots(data, rows), profile, args.age_min))
+    if not cases:
+        sys.exit(f"No eligible {args.age_min:g}-minute checkpoints. Each needs a dated final and five "
+                 "earlier settled posts with comparable checkpoints.")
+    changed = sum(bool(model.growth) for _, model, _ in cases)
+    print(f"REPLAY  {len(cases)} posts at {args.age_min:g} min, final horizon {lag:g} days. "
+          f"Earlier settled results only. No pre-post judgments. Similar-start adjustments: {changed}.")
+    for label, regression in [("current", False), ("regression alone", True)]:
+        if regression and not changed:
+            continue
+        scores = [nowcast_errors(model, actual, regression) for _, model, actual in cases]
+        err, cover, interval = map(statistics.mean, zip(*scores))
+        print(f"  {label}: mean absolute log10 error {err:.4f}, 80% coverage {pct(cover)}, "
+              f"interval score {interval:.4f}")
+    print("  Lower error and interval score are better. Aim for 80% coverage. No forecasts or settings changed.")
+    if len(cases) < 30:
+        print("  First read only. Fewer than 30 eligible checkpoints.")
+
+
 def cmd_nowcast(args):
     data = data_dir(args)
     target = "views"
-    snaps = read_snapshots(data)
+    rows = read_csv(data / "history.csv")[0] if (data / "history.csv").exists() else []
+    snaps = read_snapshots(data, rows)
     mine = [x for x in snaps if x["video_id"] == args.video_id and parse_num(x.get("views")) is not None]
     if not mine:
         sys.exit(f"No snapshot for {args.video_id}. Log one first: "
@@ -1588,25 +1741,12 @@ def cmd_nowcast(args):
     cur = max(mine, key=lambda x: parse_num(x["age_min"]) or 0)
     age, v = parse_num(cur["age_min"]), parse_num(cur["views"])
     prof = read_json(data / "profile.json") or {}
-    rows = read_csv(data / "history.csv")[0] if (data / "history.csv").exists() else []
     done = mature_rows(rows, prof.get("min_age_days", 7.0))
     if any(r["video_id"] == args.video_id and get_target(r, "views") is not None for r in done):
         sys.exit("This post already has a final view count. Use scoreboard to inspect resolved forecasts.")
     finals = {r["video_id"]: parse_num(r.get("views")) for r in done}
-    comps = []
-    for vid in sorted({x["video_id"] for x in snaps} - {args.video_id}):
-        final = finals.get(vid)
-        if final is None:
-            continue
-        cands = [x for x in snaps if x["video_id"] == vid and parse_num(x.get("views")) is not None
-                 and parse_num(x.get("age_min"))]
-        cands = [x for x in cands if age / 1.6 <= parse_num(x["age_min"]) <= age * 1.6]
-        if not cands:
-            continue
-        best = min(cands, key=lambda x: abs(math.log(parse_num(x["age_min"]) / age)))
-        early = parse_num(best["views"])
-        if final >= early:
-            comps.append((early, final))
+    matched = comparable_views(snaps, finals, age, exclude=args.video_id, horizon_days=prof.get("min_age_days", 7.0))
+    comps = [matched[vid] for vid in sorted(matched)]
     tprof = prof.get("targets", {}).get(target)
     predictions = read_jsonl(data / "predictions.jsonl")
     prior = next((p for p in reversed(predictions) if p.get("video_id") == args.video_id
@@ -1637,31 +1777,21 @@ def cmd_nowcast(args):
         print("  Keep logging snapshots at 60 / 180 / 1440 min and resolving finals; this unlocks after 5 videos.")
         rate_readout(cur, done)
         return
-    fit = fit_loglog([math.log10(c[0] + 1) for c in comps], [math.log10(c[1] + 1) for c in comps])
-    m1, s1 = loglog_predict(fit, math.log10(v + 1))
-    df = fit["df"]
-    note = f"early-signal model: n={fit['n']}, slope {fit['b']:.2f}, typical miss x/÷{10 ** fit['s']:.2f}"
-    m, sd = m1, s1
-    if prior and (prior.get("quantiles") or {}).get("p50") is not None:
-        q = prior["quantiles"]
-        m0 = math.log10(q["p50"] + 1)
-        s0 = max((math.log10(q["p90"] + 1) - math.log10(q["p10"] + 1)) / 2.563, 0.05)
-        w0, w1 = 1 / s0 ** 2, 1 / s1 ** 2
-        m, sd = (w0 * m0 + w1 * m1) / (w0 + w1), math.sqrt(1 / (w0 + w1))
-        note += f"; blended with the pre-post forecast ({w0 / (w0 + w1):.0%} pre-post, {w1 / (w0 + w1):.0%} early signal)"
-    quant = {name: max(10 ** (m + t_ppf(prob, df) * sd) - 1, v) for name, prob in (("p10", .1), ("p50", .5), ("p90", .9))}
+    model = Nowcast(comps, v, age, prof, prior)
+    quant = model.quantiles()
     print(f"  final {target} (80% range): {fmt_est(quant['p10'])} to {fmt_est(quant['p90'])}, "
           f"median {fmt_est(quant['p50'])}")
-    print(f"  [{note}]")
+    print(f"  [{model.note}]")
     entry = {"id": f"{args.video_id}:nowcast:{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S}",
              "kind_of_forecast": "nowcast", "video_id": args.video_id, "target": target, "kind": "count",
              "created_at": now_iso(), "age_min": age, "views_at_age": v, "quantiles": quant, "resolved": False,
              "latent_baseline": tprof["baseline_latent"] if tprof else None, "n_comparables": len(comps)}
     base = tprof["baseline"] if tprof else None
     events = count_events(base, multiples, goal)
-    entry.update(version=VERSION, p={}, thresholds={"counts": events}, baseline=base, goal_views=goal)
+    entry.update(version=VERSION, p={}, thresholds={"counts": events}, baseline=base, goal_views=goal,
+                 method="local_growth" if model.growth else "loglog", n_similar=len(model.growth))
     for key, threshold in events.items():
-        pk = 1.0 if v >= threshold else 1 - t_cdf((math.log10(threshold + 1) - m) / sd, df)
+        pk = model.probability(threshold)
         entry["p"][key] = pk
         label = f"finishes at {key[1:]}x baseline or more, i.e. >= {fmt_num(threshold)}" if key.startswith("x") else event_label(key)
         print(f"  P({label}) = {pct(pk)}")
@@ -1776,6 +1906,8 @@ def score_block(z, rp, label):
     interval = f"95% CI {lo:+.2f} to {hi:+.2f}" if math.isfinite(lo) else "95% CI unavailable"
     print(f"  {label}: rank correlation {rho:+.2f}  ({interval}), "
           f"pairwise accuracy {pct(acc) if not math.isnan(acc) else 'n/a'}, n={len(z)}")
+    if not math.isfinite(lo) or lo <= 0:
+        print("    No clear positive ranking signal in this sample. Avoid choosing a winner from these scores alone.")
     return rho
 
 
@@ -1983,7 +2115,7 @@ def cmd_backtest_score(args):
         sys.exit("Use --apply to fit and save a stack.")
     compare = list(dict.fromkeys([c.strip() for c in (args.compare or "").split(",") if c.strip()] + stack_cols))
     for col in compare:
-        if col.lower() in set(CANON + list(TARGETS) + ["judge", "relative_performance", "judge_z"]):
+        if col.lower() in set(CANON + list(CHECKPOINTS) + list(TARGETS) + ["judge", "relative_performance", "judge_z"]):
             sys.exit(f"{col}: supply a separate pre-post predictor column, never the observed outcome.")
         if col not in rows[0]:
             sys.exit(f"Unknown predictor column: {col}.")
@@ -2266,6 +2398,9 @@ def build_parser():
         sp.add_argument(f"--{name}")
 
     sp = add("scoreboard", cmd_scoreboard, "score resolved forecasts and recalibrate")
+
+    sp = add("backtest-nowcast", cmd_backtest_nowcast, "replay historical checkpoints without updating calibration")
+    sp.add_argument("--age-min", type=float, default=1440, help="exact checkpoint to evaluate (default: 1440)")
 
     sp = add("backtest-prepare", cmd_backtest_prepare, "build a blind queue from history videos")
     sp.add_argument("--target", default="views", choices=TARGETS)

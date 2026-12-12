@@ -1,6 +1,12 @@
 # What the evidence says
 
-Use this when a user asks how accurate a prediction can be, why the forecast is so cautious, or how this compares with a tool that prints a virality score. Numbers below are from the cited papers; check the source before quoting them further.
+Use this when a user asks how accurate a prediction can be, why the forecast is so cautious, or how this compares with a tool that prints a virality score. Keep the results of this project separate from published studies.
+
+## Project results for 0.3.0
+
+- **Day-one updates.** Replaying 109,676 posts from 1,434 held-out TikTok creators reduced mean absolute log error by 9.7% against the previous regression. The 80% interval contained 80.5% of outcomes. Daily samples approximate the checkpoint age. The test used early counts alone, without a pre-publication forecast.
+- **Draft judgments.** A separate blind review of 40 food TikToks ranked 44% of untied pairs correctly. Rank correlation was −0.18 (95% interval −0.45 to +0.12). This was one curated account with counts at different ages. It provides no clear positive signal for choosing a draft.
+- Read the [validation protocols](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/main/benchmarks) for data sources and limitations. Use the creator’s own results when available.
 
 ## Contents
 

@@ -87,10 +87,18 @@ Early and final popularity are close to linearly related on a log scale, which i
 
 - From this account's past videos that have a snapshot at a similar age (within a factor of 1.6) and a final count, the script fits `log10(final + 1) = a + b * log10(early + 1)`.
 - With fewer than 10 such videos the slope is fixed at 1 (a constant multiplier); with more it is estimated and shrunk toward 1.
-- The range is a Student-t prediction interval, so it is wide when few past videos exist.
+- The regression gives a Student-t prediction interval. With few posts it can be wide.
 - If a pre-post forecast exists for the video, the two estimates are combined by precision on the log scale. The early signal usually gets nearly all the weight.
+- For a TikTok profile with a seven-day horizon and 10+ comparable posts, an update within a factor of 1.6 of 1,440 minutes also uses the growth of videos with similar starts. Pick the nearest half by distance in `log10(early + 1)`, keeping at least 20 when available and all ties at the boundary. With 10–20 posts, use all. Sort their log growth `log10((final + 1) / (early + 1))`. Interpolate at ranks `i/(n+1)` and hold the endpoints constant beyond observed ranks.
+- At each percentile, combine 75% of the current log count plus that growth with 25% of the regression estimate on the same log scale, floored at the current count. Invert this same curve for target probabilities. The weight was selected on a separate development group. See [the evidence notes](evidence.md) for what was tested. Earlier updates and other platforms keep the regression.
 - The forecast never goes below the views already counted. Reuse the pre-post baseline and view goal when available. A corrected snapshot replaces the same age for the same video. Recomputing a checkpoint replaces its open estimate.
 - Report interval coverage by age and show the number of unique posts. Multiple checkpoints of one video share a final count and are dependent.
+
+### Historical replay
+
+`backtest-nowcast` requires dated final counts and a positive horizon, configured via `profile --min-age-days`. Each test case needs the exact requested age and five or more comparable earlier posts. Use only results whose horizon ended strictly before that checkpoint. Use the nearest eligible checkpoint at a similar age for each training post. Exclude training counts that fall between early and final. Retain such cases when evaluating to avoid selecting outcomes. Replays use early measurements alone, omitting any pre-publication forecast and calibration. This assumes historical counts really were observed at the stated ages. A file of current lifetime totals cannot establish seven-day accuracy.
+
+Score the median by mean absolute error in `log10(views + 1)`. The 80% interval score on the same scale is `upper − lower + 10 × max(0, lower − actual, actual − upper)`. This penalizes both excessive width and misses. Lower is better for both errors. Coverage measures how often the interval contains the outcome.
 
 ## 8. Scoring and head-to-head tests
 

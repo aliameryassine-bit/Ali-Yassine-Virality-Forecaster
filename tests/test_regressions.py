@@ -206,6 +206,112 @@ class Commands(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.command("nowcast", "--video-id", "one")
 
+    def test_nowcast_day_one_is_scoped_and_inverts_the_reported_quantiles(self):
+        pairs = [(100 + i, 130 + 5 * i) for i in range(50)]
+        cfg = {"platform": "Tik Tok", "min_age_days": 7}
+        model = vf.Nowcast(pairs, 100, 1440, cfg)
+        self.assertEqual(len(model.growth), 25)
+        self.assertEqual(model.probability(100), 1.0)
+        for key, p in (("p10", .1), ("p50", .5), ("p90", .9)):
+            self.assertAlmostEqual(model.probability(model.quantiles()[key]), 1 - p, places=6)
+        for age, n, platform, lag in [(60, 50, "tiktok", 7), (1440, 9, "tiktok", 7),
+                                      (1440, 50, "reels", 7), (1440, 50, "tiktok", 30)]:
+            old = vf.Nowcast(pairs[:n], 100, age, dict(platform=platform, min_age_days=lag))
+            self.assertFalse(old.growth)
+            self.assertEqual(old.log_quantile(.5), old.log_quantile(.5, regression_only=True))
+
+    def test_equal_early_counts_never_break_ties_by_row_order(self):
+        pairs = [(0, i) for i in range(45)]
+        a, b = [vf.Nowcast(items, 0, 1440, {"platform": "tiktok"}) for items in (pairs, pairs[::-1])]
+        self.assertEqual(len(a.growth), 45)
+        for p in (0.01, .1, .5, .9, .99):
+            self.assertAlmostEqual(a.log_quantile(p), b.log_quantile(p))
+        flat = vf.Nowcast([(100, 100)] * 15, 100, 1440, {"platform": "tiktok"})
+        self.assertGreaterEqual(flat.quantiles()["p10"], 100)
+        self.assertEqual(flat.probability(100), 1)
+        self.assertLess(flat.probability(101), .5)
+
+    def test_replay_never_uses_unsettled_or_future_results(self):
+        start = dt.date(2020, 1, 1)
+        rows = [dict(video_id=str(i), views=100+i, posted_at=str(start + dt.timedelta(days=i))) for i in range(21)]
+        snaps = [dict(video_id=str(i), views=30+i, age_min=1440) for i in range(21)]
+        profile = {"min_age_days": 7, "platform": "tiktok"}
+
+        def run():
+            return {vid: model.quantiles() for vid, model, _ in vf.replay_nowcasts(rows[::-1], snaps, profile, 1440)}
+
+        first = run()
+        self.assertEqual(list(first), [str(i) for i in range(11, 21)])
+        # At day 11 + 1, row 5's result is dated that same day. Exclude it and all later results.
+        for r in rows[5:]:
+            r["views"] *= 10000
+        second = run()
+        self.assertEqual(first["11"], second["11"])
+        self.assertNotEqual(first["12"], second["12"])
+
+    def test_replay_rejects_bad_ages_and_undated_results(self):
+        self.profile()
+        for age in ("60", "nan", "-1", "0", "10080"):
+            with self.subTest(age=age), self.assertRaises(SystemExit):
+                self.command("backtest-nowcast", "--age-min", age)
+        dated = [dict(video_id="one", views=100, posted_at="2025-01-02")]
+        with self.assertRaises(SystemExit):
+            list(vf.replay_nowcasts(dated, [], {"min_age_days": 0}, 1440))
+
+    def test_csv_checkpoints_live_update_and_read_only_replay(self):
+        source = self.root / "sample.csv"
+        source.write_text("video_id,posted_at,views_24h,views\n" + "".join(
+            f"p{i},2024-01-{i+1:02d},1K,{1100 + i * 7}\n" for i in range(22)))
+        self.command("profile", "--history", source, "--platform", "tiktok")
+        self.command("snapshot", "--video-id", "p0", "--age-min", 1440, "--views", 995)
+        rows = vf.read_csv(self.data / "history.csv")[0]
+        snaps = vf.read_snapshots(self.data, rows)
+        self.assertEqual(len(snaps), 22)
+        self.assertEqual(float(next(r for r in snaps if r["video_id"] == "p0")["views"]), 995)
+        self.command("forecast", *self.original, "--goal", "1300")
+        self.command("snapshot", "--video-id", "one", "--age-min", 1440, "--views", 1200)
+        self.command("nowcast", "--video-id", "one")
+        now = self.forecasts()[-1]
+        self.assertEqual(now["n_comparables"], 22)
+        self.assertEqual(now["method"], "local_growth")
+        self.assertEqual(now["goal_views"], 1300)
+        self.assertGreaterEqual(now["quantiles"]["p10"], 1200)
+
+        def state():
+            return {p: p.read_bytes() for p in self.data.rglob("*") if p.is_file()}
+
+        before = state()
+        report = self.command("backtest-nowcast")
+        self.assertIn("11 posts", report)
+        self.assertIn("Similar-start adjustments: 6", report)
+        self.assertIn("regression alone", report)
+        self.assertEqual(state(), before)
+        source.write_text("video_id,posted_at,views_24h,views\na,2024-01-01,-1,1250\n")
+        with self.assertRaises(SystemExit):
+            self.command("profile", "--history", source)
+        self.assertEqual(state(), before)
+
+    def test_training_uses_one_valid_nearest_checkpoint_per_post(self):
+        snaps = [dict(video_id=k, age_min=m, views=v) for k, m, v in
+                 [("a", 900, 50), ("a", 1440, 84), ("b", 1440, 110), ("c", 30, 8), ("d", 1440, 0)]]
+        finals = dict.fromkeys("abcd", 100)
+        self.assertEqual(vf.comparable_views(snaps, finals, 1440), {"a": (84, 100), "d": (0, 100)})
+        self.assertEqual(vf.comparable_views(snaps, finals, 1100, horizon_days=1), {"a": (50, 100)})
+
+    def test_poor_ranking_warns_and_zero_weight_uses_base_rates(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            vf.score_block(list(range(10)), list(reversed(range(10))), "judge")
+        self.assertIn("No clear positive ranking signal", buf.getvalue())
+        self.profile(",".join(str(100 + i) for i in range(50)))
+        vf.write_json(self.data / "calibration.json", {"targets": {"views": {"backtest": {"r": -.18, "n": 40}}}})
+        self.command("forecast", *self.original, "--goal", "140")
+        entry = self.forecasts()[0]
+        self.assertEqual(entry["confidence"], "low")
+        self.assertEqual(entry["r_used"], 0)
+        self.assertEqual(entry["p"], entry["base"])
+        self.assertIn("zero weight", " ".join(entry["confidence_reasons"]))
+
     def test_invalid_snapshots_fail_before_write(self):
         for age, views in ((0, 3), (-1, 2), (60, "inf"), (60, -3), (60, "nan")):
             with self.subTest(age=age, views=views), self.assertRaises(SystemExit):

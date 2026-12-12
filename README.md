@@ -22,16 +22,13 @@ The forecast median is **8,600 views** with an 80% interval of **3,300 to 18,000
 
 The first edit to try is cutting the six-second stretch to two seconds. If that moves the hold score from 4.5 to 5.5, the model increases the chance of hitting 10K by 2.0 percentage points. Improving the first frame from 5.5 to 6 moves it by 1.2 points in a separate scenario. Both estimates depend on the assumed scores. Test one change at a time to measure what works.
 
-## What changed in 0.2.0
+## What changed in 0.3.0
 
-- Set a view goal such as 10K. Carry it from the original forecast through early updates and the final scoreboard.
-- Compare proposed edits individually. Previewing a change leaves your scoring history intact.
-- Count exact multiples correctly. A post ending at 200 views against a baseline of 100 hits 2×.
-- Keep later posts out of earlier baselines. Compare predictors on the same videos and show uncertainty.
-- Correct a checkpoint by entering it again. Each post counts once per age in the nowcast report.
-- Get creative feedback when history is missing. Account-specific odds require at least three usable results per metric.
+- **Better day-one TikTok updates.** For a seven-day forecast with at least ten comparable posts, the update gives more weight to how videos with similar early views grew.
+- **Test your own history.** Import first-hour, three-hour or first-day views in one CSV. Replay past updates without changing the saved forecasts or calibration.
+- **Check the limits.** The blind comparison flags inconclusive rankings. A creative suggestion can still help you plan an edit when the numbers give no clear winner.
 
-When upgrading, run `python3 skills/virality-forecaster/scripts/vforecast.py profile --data <your-account-folder>` to rebuild from stored history. Old probabilities stay as issued. Rerun a blind backtest if you want to replace previous calibration with the revised method.
+Existing account folders work as they are. Previously issued forecasts keep their original numbers. [See the validation results](benchmarks/README.md) or [try a replay](#test-your-own-day-one-updates).
 
 ## Install
 
@@ -87,6 +84,19 @@ python3 "$VF" rank --data "$D" --pairs examples/pairs_sample.json
 
 For a real account, keep the default seven-day maturity filter unless you have another consistent outcome horizon. Omit `--no-log` to record a real forecast. See [accepted formats and examples](skills/virality-forecaster/references/data-formats.md) for CSV columns, judge files, checkpoints and goals.
 
+## Test your own day-one updates
+
+Start with the [fictional 20-post CSV](examples/checkpoints_sample.csv). For your account, use a fresh folder and replace the sample with dated rows for the same creator. Put cumulative first-day plays in `views_24h` and the seven-day total in `views`.
+
+```sh
+VF=skills/virality-forecaster/scripts/vforecast.py
+D=virality-data/example-updates
+python3 "$VF" profile --data "$D" --platform tiktok --history examples/checkpoints_sample.csv
+python3 "$VF" backtest-nowcast --data "$D" --age-min 1440
+```
+
+The example has 15 eligible updates. The first five establish history. The report compares errors on the same posts, checks how often the 80% range held and penalizes unnecessarily wide ranges. A replay uses only earlier settled outcomes. It leaves forecasts and calibration untouched.
+
 ## How it works
 
 1. **Inspect the video.** `analyze_video.py` samples the opening at quarter-second intervals. It produces a timeline, pacing and motion measurements, sound onset and an optional transcript.
@@ -99,9 +109,11 @@ Claude supplies the judgments. The script calculates the probabilities. Read the
 
 ## How accurate is it?
 
-The initial view forecast assumes a modest correlation of 0.25 between the judgment and the outcome. After at least five eligible results, the skill begins combining measured reliability with that starting assumption. Read the sample size, uncertainty interval, Brier score and 80% coverage together. Sparse history makes rare breakouts especially hard to estimate.
+**After posting**, we tested day-one to day-seven updates on 109,676 TikToks from 1,434 creators held out of development. Average absolute error on log-transformed view counts fell **9.7%** against 0.2.0. The 80% ranges covered **80.5%** of results, previously 87.9%. Error fell for 914 creators. The test used daily observations, so exact elapsed hours vary.
 
-In the included simulation, 80% intervals contained the outcome 80.8% to 83.2% of the time across nine settings. With only eight initial posts, predicted 2× frequencies exceeded observed frequencies by as much as 4.8 percentage points. These results test the arithmetic under simulated assumptions. Real-world predictive accuracy depends on the creator, footage, judgment and outcomes.
+**Before posting**, a separate blind review of 40 food TikToks ranked 44% of untied video pairs correctly. The rank correlation was −0.18 with a 95% interval from −0.45 to +0.12. This single-account sample gave no clear evidence that the rubric could pick a winner. Treat the starting correlation of 0.25 as an assumption and check it on your own posts.
+
+[Read the two protocols, limitations and reproduction steps](benchmarks/README.md). [Simulations](skills/virality-forecaster/references/methodology.md#9-what-simulation-shows) check the arithmetic under stated assumptions.
 
 ### Does it beat Higgsfield?
 
@@ -126,7 +138,7 @@ python skills/virality-forecaster/scripts/vforecast.py selftest   # quick statis
 
 Skill test cases for `claude plugin eval` are in `skills/virality-forecaster/evals/`.
 
-After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.2.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
+After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.3.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
 
 ```
 .claude-plugin/          plugin and marketplace manifests (Claude Code)

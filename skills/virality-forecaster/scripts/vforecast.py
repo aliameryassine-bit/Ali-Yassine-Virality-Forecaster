@@ -51,8 +51,9 @@ except ImportError:                                    # pragma: no cover
     sys.exit("vforecast needs numpy:  pip install numpy")
 
 import forecast_models as fm
+import recent
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 ND = statistics.NormalDist()
 
 # ----------------------------------------------------------------------------- configuration
@@ -1311,7 +1312,20 @@ def replay_drafts(series):
         yield i, end, decision, marg, target, losses[i]
 
 
-def draft_curve(series, draft, date, method):
+def pace_history(data):
+    """Use only the dated history export. A separately logged correction stays out."""
+    entries = []
+    for row in read_csv(data / "history.csv")[0]:
+        posted = parse_posted(row.get("posted_at"))
+        duration = parse_duration(row.get("duration_s"))
+        if not posted or not duration or not 0 < duration <= 60 or paid_flag(row):
+            continue
+        entries.append((posted.date().toordinal(), row["video_id"],
+                        parse_num(row.get("views_day0")), parse_num(row.get("views_24h"))))
+    return sorted(entries)
+
+
+def draft_curve(series, draft, date, method, entries=(), details=None):
     """Series must already be filtered to outcomes known before the prediction."""
     last = series[-fm.WINDOW:]
     if (method == "legacy" or len(last) < 3 or not 0 < draft.duration <= 60 or
@@ -1321,11 +1335,19 @@ def draft_curve(series, draft, date, method):
     for posted, _, f, value in last:
         parts = creator.affinity(draft, f, False)
         h.append([value, f.duration, parts.get("text",0), parts.get("music",0),
-                  (date.date()-posted.date()).days])
-    x = np.array([[draft.duration]])
-    mode = "D9" if method == "research" else "local"
-    knots = fm.predict(fm.padded(h)[None,:,:], x, mode)[0]
-    return knots.tolist()
+                  (date.date()-posted.date()).days, f.display_words])
+    x = np.array([[draft.duration, np.nan, np.nan, draft.display_words]])
+    mode = "D9" if method in ("research", "research05") else "local"
+    past = fm.padded(h)[None, :, :]
+    knots = fm.predict(past, x, mode)
+    if method in ("local", "research"):
+        center = statistics.median(t[3] for t in last[-10:])
+        extra = recent.recent_features(entries, date.date().toordinal(), center)
+        if details is not None:
+            details["earlier_day_one"] = int(extra[0])
+            details["text_adjustment"] = method == "local" and bool(recent.account_text(past, x)[0])
+        knots = recent.draft(past, x, method, knots, extra[None, :])
+    return knots[0].tolist()
 
 
 def draft_adjustment(data, profile, vid, judge, disabled, method="local"):
@@ -1343,13 +1365,16 @@ def draft_adjustment(data, profile, vid, judge, disabled, method="local"):
     today = naive_utc(dt.datetime.now(dt.timezone.utc))
     # Keep the existing multimedia selection when the account has earned it.
     if (not result or result["method"] != "multimedia") and series[-1][0].date()+dt.timedelta(days=7) < today.date():
-        knots = draft_curve(series, draft, today, method)
+        evidence = {}
+        entries = [e for e in pace_history(data) if e[1] != vid]
+        knots = draft_curve(series, draft, today, method, entries, evidence)
         if knots:
             if not result:
                 result = dict(n=len(past), n_replayed=0, matches=[], shift=0.)
+            result.update(evidence)
             result["previous_method"] = result.get("method")
             result["previous_shift"] = result["shift"]
-            result.update(method=method, knots=knots, shift=0., n=min(len(series),60 if method=="research" else 30))
+            result.update(method=method, knots=knots, shift=0., n=min(len(series),60 if method in ("research","research05") else 30))
     if result:
         result["topic_activity"] = creator.topic_activity(past, draft)
         curves = {r["video_id"]: v for r in read_csv(data / "history.csv")[0] if (v := parse_retention(r))}
@@ -1363,6 +1388,7 @@ def cmd_backtest_drafts(args):
     data = data_dir(args, create=False)
     history = draft_history(data, read_json(data / "profile.json") or {})
     cases = {i: (end, choice, marg, target) for i,end,choice,marg,target,_ in replay_drafts(history)}
+    entries = pace_history(data) if history else []
     groups = {"10+ prior": [], "3–9 prior": []}
     cursor = 0
     for i, (date, _, draft, actual) in enumerate(history):
@@ -1382,7 +1408,7 @@ def cmd_backtest_drafts(args):
             multimedia = False
         else:
             continue
-        knots = None if multimedia else draft_curve(history[:cursor],draft,date,args.model)
+        knots = None if multimedia else draft_curve(history[:cursor], draft, date, args.model, entries)
         estimate = knots[1] if knots else previous
         key = "10+ prior" if cursor >= 10 else "3–9 prior"
         groups[key].append((abs(actual-estimate), abs(actual-previous), abs(actual-base), multimedia, bool(knots)))
@@ -1478,7 +1504,11 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
             notes.append("The benchmark used a neutral judgment. Any additional judge or edit effect is hypothetical.")
             if adjustment["n"] < 10:
                 notes.append("Sparse history. Treat probabilities as rough and use the full range.")
-            if adjustment["method"] == "research":
+            if adjustment.get("earlier_day_one"):
+                notes.append(f"Recent pace from {adjustment['earlier_day_one']} earlier posts with day-one counts.")
+            if adjustment.get("text_adjustment"):
+                notes.append("Caption and overlay length relative to clip length were compared with this account's past posts.")
+            if adjustment["method"] in ("research", "research05"):
                 notes.append("Noncommercial research fit on the TikTok panel. See evidence.md.")
         topic, curve = adjustment.get("topic_activity"), adjustment.get("retention")
         if topic:
@@ -1611,7 +1641,7 @@ def cmd_forecast(args):
     adjustment = None
     if "views" in targets:
         adjustment = draft_adjustment(data, prof or {}, video_id, judges[0], args.no_creator, args.model)
-    if args.model == "research" and "views" in targets and not (adjustment or {}).get("knots"):
+    if args.model in ("research", "research05") and "views" in targets and not (adjustment or {}).get("knots"):
         print("  The research fit was not used. Check the duration, dates, settled history and media selection.")
     entries = []
     for i, target in enumerate(targets):
@@ -1938,6 +1968,7 @@ class Nowcast:
 
     def __init__(self, comps, views, age, profile, prior=None):
         self.panel = self.panel_mode = None
+        self.has_prior = bool(prior)
         self.views = views
         self.x = math.log10(views + 1)
         early = [math.log10(u + 1) for u, _ in comps]
@@ -2010,7 +2041,7 @@ class Nowcast:
 
 
 def panel_inputs(snaps, profile, age, method, growth_start):
-    if (profile.get("paid") or method != "research" or age != 1440 or growth_start != "day0" or
+    if (profile.get("paid") or method not in ("research", "research05", "local") or age != 1440 or growth_start != "day0" or
             platform_key(profile.get("platform") or "") != "tiktok" or profile.get("min_age_days") != 7):
         return {}
     samples = {}
@@ -2036,8 +2067,24 @@ def completed_input(samples, vid, finals):
     return observation if observation[1] >= 0 else None
 
 
-def attach_curve(model, samples, vid, past):
-    if vid in samples and len(past) >= 5:
+def attach_curve(model, samples, vid, past, method="research"):
+    if method == "local":
+        if model.has_prior or vid not in samples or len(past) < 10:
+            return model
+        h = fm.padded(past)[None, :, :]
+        x = np.asarray([samples[vid]])
+        if recent.eligible_updates(h, x)[0]:
+            old = np.array([[model.log_quantile(p) for p in (.1, .5, .9)]])
+            knots = recent.update(h, x, old)[0]
+            model.panel = fm.Curve(knots, initial=model.x)
+            model.panel_mode = "account"
+            model.channels = ["likes", "shares", "comments", "saves"]
+            if np.isfinite(x[0, 2]):
+                model.channels.append("growth")
+            model.note = (f"Account growth from {min(len(past), fm.WINDOW)} earlier day-one pairs "
+                          f"using {', '.join(model.channels)}. No draft prior.")
+        return model
+    if method in ("research", "research05") and vid in samples and len(past) >= 5:
         h = fm.padded(past)[None,:,:]
         x = np.asarray([samples[vid]])
         mode = str(fm.update_modes(h,x)[0])
@@ -2084,7 +2131,7 @@ def replay_nowcasts(rows, snaps, profile, age, growth_start="day0", method="loca
         if observed.get(vid) is not None and len(earlier) >= 5:
             model = Nowcast(earlier, observed[vid], age, profile)
             model.use_trajectory(trajectories.get(vid), linked)
-            yield vid, attach_curve(model,samples,vid,historical), finals[vid]
+            yield vid, attach_curve(model, samples, vid, historical, method), finals[vid]
 
 
 def nowcast_errors(model, actual, regression_only=False, previous_version=False, legacy=False):
@@ -2114,7 +2161,8 @@ def cmd_backtest_nowcast(args):
         print(f"  Two readings: {linked} adjusted posts, earlier reading {args.growth_start}.")
     fitted = sum(bool(model.panel) for _, model, _ in cases)
     if fitted:
-        print(f"  Research model on {fitted} eligible day-one posts. Remaining updates use the previous method.")
+        label = "Account growth" if args.model == "local" else "Research model"
+        print(f"  {label} on {fitted} eligible day-one posts. Remaining updates use the previous method.")
     for label, regression in [("current", False), ("0.4.0", False), ("0.3.0", False), ("regression alone", True)]:
         if label == "0.4.0" and not fitted:
             continue
@@ -2188,8 +2236,8 @@ def cmd_nowcast(args):
     if samples and dated and all(d for d,_ in dated):
         history = [item for _,vid in sorted(dated) if vid != args.video_id and
                    (item := completed_input(samples,vid,finals)) is not None]
-        attach_curve(model,samples,args.video_id,history)
-    if args.model == "research" and not model.panel:
+        attach_curve(model, samples, args.video_id, history, args.model)
+    if args.model in ("research", "research05") and not model.panel:
         print("  The research model requires an eligible dated TikTok history and matching day-one inputs.")
     quant = model.quantiles()
     print(f"  final {target} (80% range): {fmt_est(quant['p10'])} to {fmt_est(quant['p90'])}, "
@@ -2206,7 +2254,8 @@ def cmd_nowcast(args):
                  n_similar=len(model.growth), n_neighbors=len(model.neighbors), channels=model.channels,
                  growth_start=args.growth_start if model.neighbors else None)
     if model.panel:
-        entry.update(method="research", panel=model.panel_mode, n_similar=0, n_neighbors=0,
+        entry.update(method="account_growth" if model.panel_mode == "account" else "research",
+                     panel=model.panel_mode, n_similar=0, n_neighbors=0,
                      growth_start="day0" if "growth" in model.channels else None)
     for key, threshold in events.items():
         pk = model.probability(threshold)
@@ -2764,8 +2813,8 @@ def build_parser():
         sp = sub.add_parser(name, help=help_text)
         sp.add_argument("--data", default="virality-data", help="account data folder (default: ./virality-data)")
         if name in ("forecast","backtest-drafts","nowcast","backtest-nowcast"):
-            sp.add_argument("--model", choices=("local","legacy","research"), default="local",
-                            help="local account model, 0.4.0 legacy, or noncommercial TikTok research model")
+            sp.add_argument("--model", choices=("local","legacy","research","local05","research05"), default="local",
+                            help="local or noncommercial research. local05 and research05 replay 0.5.0. legacy uses 0.4.0")
         sp.set_defaults(func=func)
         return sp
 

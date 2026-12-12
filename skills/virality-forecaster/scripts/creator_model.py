@@ -15,6 +15,7 @@ class Features:
     music: str
     visual: tuple = ()
     audio: tuple = ()
+    display_words: int = 0
 
 
 def describe(seconds, caption="", screen="", music="", transcript="", media=None):
@@ -34,7 +35,8 @@ def describe(seconds, caption="", screen="", music="", transcript="", media=None
             raise ValueError(f"Invalid {key} features. Regenerate features.json with analyze_video.py.")
         return tuple(v)
 
-    return Features(float(seconds or 0), words, sound, vector("visual", 56), vector("audio", 8))
+    return Features(float(seconds or 0), words, sound, vector("visual", 56), vector("audio", 8),
+                    len(set(re.findall(r"\w+", f"{caption or ''} {screen or ''}".casefold()))))
 
 
 def affinity(draft, other, media):

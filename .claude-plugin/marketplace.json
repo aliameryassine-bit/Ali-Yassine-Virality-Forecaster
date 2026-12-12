@@ -1,6 +1,6 @@
 {
   "name": "virality-forecaster",
-  "description": "Calibrated forecasts for short-form video performance, with a scoreboard",
+  "description": "Ali Yassine’s forecasting tools for short-form video creators.",
   "owner": {
     "name": "Ali Yassine"
   },
@@ -8,7 +8,7 @@
     {
       "name": "virality-forecaster",
       "source": "./",
-      "description": "Forecast how a short-form video will perform as calibrated odds against the account's own baseline, update from early stats, and score every forecast"
+      "description": "Estimate view ranges and goal probabilities for short videos, update forecasts from early engagement, and score results against the creator’s history."
     }
   ]
 }

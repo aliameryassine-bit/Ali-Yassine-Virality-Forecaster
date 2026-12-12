@@ -13,7 +13,8 @@ DOWNLOAD = ROOT / "downloads/ali-yassine-virality-forecaster-claude-skill.zip"
 
 
 def payload():
-    files = [SKILL / "SKILL.md", *sorted(SKILL.glob("references/*.md")), *sorted(SKILL.glob("scripts/*.py"))]
+    files = [SKILL / "SKILL.md", *sorted(SKILL.glob("references/*.md")), *sorted(SKILL.glob("scripts/*.py")),
+             SKILL / "scripts/research_trees.json"]
     contents = {p.relative_to(SKILL.parent).as_posix(): p.read_bytes() for p in files}
     contents["virality-forecaster/LICENSE"] = (ROOT / "LICENSE").read_bytes()
     manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))

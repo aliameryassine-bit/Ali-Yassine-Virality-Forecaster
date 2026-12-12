@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="326" viewBox="0 0 1100 326" role="img" aria-labelledby="title summary">
+  <title id="title">Virality Forecaster by Ali Yassine</title>
+  <desc id="summary">Example based on the fictional coffee account. The probability of reaching 10,000 views within seven days is 31 percent.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" x2="1" y1="0" y2="0.35">
+      <stop stop-color="#081629"/><stop offset="1" stop-color="#0C2633"/>
+    </linearGradient>
+    <linearGradient id="area" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#58E3BC" stop-opacity=".30"/><stop offset="1" stop-color="#58E3BC" stop-opacity=".02"/>
+    </linearGradient>
+    <pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse">
+      <circle cx="7.5" cy="7.5" r="1" fill="#A4F5DC" opacity=".12"/>
+    </pattern>
+  </defs>
+  <rect width="1100" height="326" rx="22" fill="url(#background)"/>
+  <rect width="1100" height="326" rx="22" fill="url(#dots)" opacity=".34"/>
+  <g font-family="'Helvetica Neue',Arial,'Liberation Sans',sans-serif">
+    <g transform="translate(52 46)" fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 6 13 27 26 6" stroke="#56E7BE"/>
+      <path d="M24 27 37 6" stroke="#E8FAF9"/>
+      <circle cx="37" cy="6" r="4.25" fill="#FFB779"/>
+    </g>
+    <text x="109" y="69" fill="#D6E4EC" font-size="17" font-weight="700" letter-spacing="3.1">ALI YASSINE</text>
+    <g font-weight="700" font-size="75" letter-spacing="-3.3">
+      <text x="48" y="155" fill="#F6FAFF">Virality</text>
+      <text x="48" y="230" fill="#64E8C3">Forecaster</text>
+    </g>
+    <text x="52" y="279" fill="#CBDAE5" font-size="21">Short-form video forecasts for Claude</text>
+    <path d="M462 45V281" stroke="#374B59"/>
+    <text x="548" y="56" fill="#F2F9FB" font-size="21" font-weight="600">Chance of reaching a view goal</text>
+    <text x="1038" y="55" font-size="15" font-weight="700" fill="#8ED9CB" text-anchor="end" letter-spacing="1.7">EXAMPLE</text>
+    <path d="M548 91H1038 M548 175H811 M1004 175H1038 M548 259H1038" stroke="#41606D" stroke-width="1"/>
+    <path d="M646 91V259 M744 91V259 M842 91V259 M940 91V155 M940 200V259 M1038 91V259" stroke="#3B5361" opacity=".55" stroke-dasharray="3,6"/>
+    <g text-anchor="end" font-size="16" fill="#B5C9D1">
+      <text x="533" y="97">100%</text><text x="533" y="181">50%</text><text x="533" y="265">0%</text>
+    </g>
+    <g text-anchor="middle" font-size="17" fill="#C5D8E0">
+      <text x="548" y="288">0</text><text x="646" y="288">5K</text><text x="744" y="288" font-weight="700" fill="#FFBC83">10K</text>
+      <text x="842" y="288">15K</text><text x="940" y="288">20K</text><text x="1038" y="288">25K</text>
+    </g>
+    <path d="M548.0,91.0 552.9,91.0 557.8,91.0 562.7,91.0 567.6,91.0 572.5,91.0 577.4,91.2 582.3,91.4 587.2,92.0 592.1,92.9 597.0,94.3 601.9,96.3 606.8,98.9 611.7,102.0 616.6,105.7 621.5,109.9 626.4,114.5 631.3,119.6 636.2,124.9 641.1,130.5 646.0,136.2 650.9,141.9 655.8,147.8 660.7,153.5 665.6,159.2 670.5,163.9 675.4,167.5 680.3,171.1 685.2,174.5 690.1,177.8 695.0,181.0 699.9,184.1 704.8,187.0 709.7,189.8 714.6,192.6 719.5,195.2 724.4,197.7 729.3,200.1 734.2,202.4 739.1,204.7 744.0,206.8 748.9,208.8 753.8,210.8 758.7,212.7 763.6,214.5 768.5,216.2 773.4,217.8 778.3,219.4 783.2,220.9 788.1,222.4 793.0,223.8 797.9,225.1 802.8,226.4 807.7,227.6 812.6,228.8 817.5,229.9 822.4,231.0 827.3,232.0 832.2,233.0 837.1,233.9 842.0,234.8 846.9,235.7 851.8,236.6 856.7,237.4 861.6,238.1 866.5,238.9 871.4,239.6 876.3,240.3 881.2,240.9 886.1,241.6 891.0,242.2 895.9,242.7 900.8,243.3 905.7,243.8 910.6,244.3 915.5,244.8 920.4,245.3 925.3,245.8 930.2,246.2 935.1,246.6 940.0,247.1 944.9,247.5 949.8,247.8 954.7,248.2 959.6,248.5 964.5,248.9 969.4,249.2 974.3,249.5 979.2,249.8 984.1,250.1 989.0,250.4 993.9,250.7 998.8,250.9 1003.7,251.2 1008.6,251.4 1013.5,251.7 1018.4,251.9 1023.3,252.1 1028.2,252.3 1033.1,252.5 1038.0,252.7 V259 H548 Z" fill="url(#area)"/>
+    <path d="M548.0,91.0 552.9,91.0 557.8,91.0 562.7,91.0 567.6,91.0 572.5,91.0 577.4,91.2 582.3,91.4 587.2,92.0 592.1,92.9 597.0,94.3 601.9,96.3 606.8,98.9 611.7,102.0 616.6,105.7 621.5,109.9 626.4,114.5 631.3,119.6 636.2,124.9 641.1,130.5 646.0,136.2 650.9,141.9 655.8,147.8 660.7,153.5 665.6,159.2 670.5,163.9 675.4,167.5 680.3,171.1 685.2,174.5 690.1,177.8 695.0,181.0 699.9,184.1 704.8,187.0 709.7,189.8 714.6,192.6 719.5,195.2 724.4,197.7 729.3,200.1 734.2,202.4 739.1,204.7 744.0,206.8 748.9,208.8 753.8,210.8 758.7,212.7 763.6,214.5 768.5,216.2 773.4,217.8 778.3,219.4 783.2,220.9 788.1,222.4 793.0,223.8 797.9,225.1 802.8,226.4 807.7,227.6 812.6,228.8 817.5,229.9 822.4,231.0 827.3,232.0 832.2,233.0 837.1,233.9 842.0,234.8 846.9,235.7 851.8,236.6 856.7,237.4 861.6,238.1 866.5,238.9 871.4,239.6 876.3,240.3 881.2,240.9 886.1,241.6 891.0,242.2 895.9,242.7 900.8,243.3 905.7,243.8 910.6,244.3 915.5,244.8 920.4,245.3 925.3,245.8 930.2,246.2 935.1,246.6 940.0,247.1 944.9,247.5 949.8,247.8 954.7,248.2 959.6,248.5 964.5,248.9 969.4,249.2 974.3,249.5 979.2,249.8 984.1,250.1 989.0,250.4 993.9,250.7 998.8,250.9 1003.7,251.2 1008.6,251.4 1013.5,251.7 1018.4,251.9 1023.3,252.1 1028.2,252.3 1033.1,252.5 1038.0,252.7" stroke="#60E7C3" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M744 259V206.79" fill="none" stroke="#FFB577" stroke-width="2" stroke-dasharray="5,5"/>
+    <path d="M744 206.79 789 152H815" stroke="#FFB577" stroke-width="1.8" fill="none"/>
+    <circle cx="744" cy="206.79" r="14" fill="#FFB577" opacity=".15"/>
+    <circle cx="744" cy="206.79" r="7" stroke="#0C2232" stroke-width="3" fill="#FFB577"/>
+    <text x="826" y="158" font-size="43" font-weight="700" fill="#FFBC83" letter-spacing="-1">31%</text>
+    <text x="828" y="188" font-size="18" fill="#D8E7ED">10K views in 7 days</text>
+  </g>
+</svg>

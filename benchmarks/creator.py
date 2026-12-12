@@ -1,4 +1,4 @@
-"""Reproduce the 0.4.0 evaluation. See benchmarks/README.md for the pinned files and scope."""
+"""Replay the creator-history evaluation. See investigation/sources.md for panel provenance."""
 import argparse
 from collections import defaultdict
 import datetime as dt

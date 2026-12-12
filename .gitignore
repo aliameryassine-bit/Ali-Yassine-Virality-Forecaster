@@ -10,3 +10,8 @@ virality-data/
 dist/
 *.zip
 skills/virality-forecaster/evals/results/
+
+# Local tooling and documentation builds
+.venv/
+.ruff_cache/
+.pytest_cache/

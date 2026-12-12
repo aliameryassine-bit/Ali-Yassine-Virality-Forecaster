@@ -1,0 +1,18 @@
+{
+  "benchmarks/cycle/calibrate.py": "d92857a91912b4d78dbfb11bfac0611cb27ac076c945a5a8813b190dc3940d8e",
+  "benchmarks/cycle/export_fit.py": "56f7fb8625e2e5b07c52cd982c1d68a74d9eb6b8dc25600c6908bbd2de494a1d",
+  "benchmarks/cycle/iterate.py": "05eb3afd50b22cfbed7dbd725aaa99e2cd6a02c2fc3a68b07c68660703c214f1",
+  "benchmarks/cycle/learn.py": "8a776cbeadf85b2b563f882114a42b63a975877f205770641aea341e4512b0e1",
+  "benchmarks/cycle/panel.py": "ab3512ba0dc287b1d07b13819849e392fdc270c2dae2784b9f6abb77340a3594",
+  "benchmarks/cycle/protocol.md": "96a3ec6cf4f9643a2dca9cfd70af56ca8726e77805ae4b6e61cac10f3e189528",
+  "benchmarks/cycle/reference.py": "32bed13e13f5e43ee6dd685f1e0768e72d596e944c8b1bf5a88f59c6acbc4255",
+  "benchmarks/cycle/run.py": "4ef15ab4193f499978c02973736e2f13da6bf259b5c6f575bc696ac3309b93a6",
+  "benchmarks/cycle/scores.py": "cb62f6a0139566453813b1900957bc93261238a6aeaabe63a7306b8ae4f0610a",
+  "benchmarks/cycle/selection.md": "5660924129423d36e1ccd6b179ba2e851587d2546f266bba12a3e606635d0009",
+  "benchmarks/cycle/trials.py": "f6d6c91b15eee812938aac0129ac5c2965646144e66c914453ab588fa17ea101",
+  "skills/virality-forecaster/scripts/analyze_video.py": "08cc884528214bd75d609b7a4eb728b5f4df621aa28f22a174ef932c3a4a9d46",
+  "skills/virality-forecaster/scripts/creator_model.py": "0840c82da63339724ef523f60ab8f349311622980ae711a16e14251c0cddc96b",
+  "skills/virality-forecaster/scripts/forecast_models.py": "4ec62a0dd88cd3e5da4c1f0935cb541fa4f0a2d8cc4fdd5764b32c40996ae0ee",
+  "skills/virality-forecaster/scripts/research_trees.json": "d6c8261b5c24f0ec62d48c507ef761ff2bd7ba91a8c61f46f756290c23fd73c3",
+  "skills/virality-forecaster/scripts/vforecast.py": "8659858a1068df9abbd66df3be5b411a9cc8f1a8176ed22ef07fd0b87b2db0c9"
+}

@@ -121,7 +121,7 @@ class CreatorTests(unittest.TestCase):
         self.assertEqual(record["method"], "trajectory")
         self.assertEqual(record["channels"], ["views", "growth"])
         self.assertGreaterEqual(record["quantiles"]["p10"], 8000)
-        self.assertIn("0.3.0", self.run_cli("backtest-nowcast"))
+        self.assertIn("similar starts: mean absolute log10 error", self.run_cli("backtest-nowcast"))
         self.run_cli("nowcast", "--video-id", "test", "--growth-start", "off")
         self.assertEqual(len(vf.read_jsonl(log)), 1)
         self.assertEqual(vf.read_jsonl(log)[0]["method"], "local_growth")

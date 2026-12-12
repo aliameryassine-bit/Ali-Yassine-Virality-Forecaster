@@ -1,23 +1,32 @@
-# What the evidence says
+# Forecast evidence
 
-Use this when a user asks how accurate a prediction can be, why the forecast is so cautious, or how this compares with a tool that prints a virality score. Keep the results of this project separate from published studies.
+Use these results to explain the scope and uncertainty of a forecast. Distinguish account-specific measurements from this public evaluation and from other published studies.
 
-## Project results for 0.4.0
+## Seven-day TikTok evaluation
 
-- **Pre-publication level.** In a separate TikTok sample, the new forecast reduced mean absolute log error by 3.11% relative to 0.3.0 on 45,451 posts from 2,310 creators. The judgment was neutral on both sides. A history-only correction produced nearly identical error. An improvement in view estimates does not imply reliable creative selection.
-- **Ranking.** With identical prior history for both posts, available text, sound IDs and duration helped rank 53.93% of 162,719 different-outcome pairs correctly, counting predicted ties as half. These are related posts, not randomized alternative cuts. No footage was available in this panel.
-- **Day-one updates.** Error fell by 2.43% on 45,453 updates from 2,533 creators and 3.84% on 32,081 with two usable readings and enough prior matches. The 80% interval covered 79.72% overall. The source supplies calendar observations. Exact hourly and cross-platform performance remain unknown.
-- **Video evidence.** Reusing the 40 food judgments below, the combined method ranked 54% of untied pairs correctly. The correlation was +0.11 with a 95% interval from −0.24 to +0.41. These results remain inconclusive and cannot isolate a benefit from sound or visuals. Check the creator's own recorded predictions and [validation protocols](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/main/benchmarks).
+The study used unflagged TikTok videos up to 60 seconds long, published February 1 through March 13, 2025. It held the draft judgment neutral and used daily observations. Calendar dates do not establish exact hours. Some outcomes appeared in other analyses of the same public panel. Treat the results as exploratory.
 
-## Project results for 0.3.0
+| Model | Posts / creators | Mean absolute log error | 80% interval coverage |
+|---|---:|---:|---:|
+| Local draft | 27,743 / 1,509 | 0.24463 | 79.70% |
+| Local day-one update | 27,600 / 1,476 | 0.05974 | 82.33% |
+| Research draft | 27,743 / 1,509 | 0.24113 | 80.48% |
+| Research day-one update | 27,600 / 1,476 | 0.05588 | 80.59% |
 
-- **Day-one updates.** Replaying 109,676 posts from 1,434 held-out TikTok creators reduced mean absolute log error by 9.7% against the previous regression. The 80% interval contained 80.5% of outcomes. Daily samples approximate the checkpoint age. The test used early counts alone, without a pre-publication forecast.
-- **Draft judgments.** A separate blind review of 40 food TikToks ranked 44% of untied pairs correctly. Rank correlation was −0.18 (95% interval −0.45 to +0.12). This was one curated account with counts at different ages. It provides no clear positive signal for choosing a draft.
-- Read the [validation protocols](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/main/benchmarks) for data sources and limitations. Use the creator’s own results when available.
+Errors are measured in log₁₀(views + 1). The simple median of the ten most recent settled posts scored 0.25883. The local draft estimate ranked different posts correctly in 54.17% of 36,183 same-creator, same-day pairs with half credit for ties. This cannot tell us whether an edit will improve a given video.
+
+- **Calibration.** The average local estimate for doubling the account baseline was 16.45%. The observed frequency was 14.71%. Explain that the model can overstate breakout odds.
+- **Sparse history.** With only five measured pairs visible, the research update's 80% interval covered 76.35% of outcomes. Avoid precise odds when observations are scarce. With few settled posts, describe the evidence and its limits.
+- **Account size.** Local draft coverage was 74.79% on accounts with at least 100,000 followers. Show the range and check account-specific results when available.
+- **Scope.** These figures do not establish performance for other platforms, boosted distribution, exact-hour counts or creative judgments. [Read the study and uncertainty estimates](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/main/benchmarks/investigation).
+
+### Research model provenance
+
+The optional `scripts/research_trees.json` contains numerical splits and leaf values from quantile regressions fitted to aggregate signals. Use this fit for noncommercial research. Derived from lingbow's [TikTok Creator and Video Engagement (1M)](https://huggingface.co/datasets/lingbow/tiktok-video-engagement-1m/tree/44d4b684f2d213941dae5928fc111cf4ab6cd257), excluding the authors in the [200K panel](https://huggingface.co/datasets/lingbow/tiktok-video-engagement-200k/tree/ef0da889e05dea58754bc0ce2d0e2ed6b697fdf2), supplied under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). The transformation used earlier observed counts and numerical summaries of content and history. No source footage, text, account IDs or individual rows are bundled. The studies cite Zhang, W., Xie, Y., and Wang, L. (2026), [When Does Trend-Following Pay Off? Evidence from Trending Content and Hashtag Use](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7371418). The default local model runs without this fit.
 
 ## Contents
 
-1. Short version
+1. Key findings
 2. A large part of the outcome is not in the content
 3. What can be predicted before posting
 4. What early numbers add
@@ -27,13 +36,12 @@ Use this when a user asks how accurate a prediction can be, why the forecast is 
 8. How each finding shaped this skill
 9. References
 
-## 1. Short version
+## 1. Key findings
 
-- The same content can do very differently on different days. Quality sets the odds; it does not decide the result.
-- The best published pre-post models, trained on tens of thousands of labelled videos or more, reach rank correlations of roughly 0.6 to 0.7 with real outcomes. That is useful and far from certainty.
-- A few early data points after posting carry more information than the content does.
-- No published study shows that a predicted-brain-response score tracks views, likes or rewatching. The one independent test found here saw no relation.
-- So the honest product is odds against an account's own base rate, updated after posting and scored afterwards.
+- Identical content can perform differently across audiences and dates. Start with the account's own distribution.
+- Studies of retention, sharing and reach each measure different outcomes. Keep those targets separate.
+- Early observations help update a forecast after posting. Exclude them from the prediction for the same draft.
+- Compare tools with blind, paired forecasts on the same posts. Correlations from unrelated datasets do not establish which tool works best for this creator.
 
 ## 2. A large part of the outcome is not in the content
 
@@ -51,7 +59,7 @@ Use this when a user asks how accurate a prediction can be, why the forecast is 
 
 **Views after a week, with web context.** Heo and Lee (2026) built WebShorts, 14,000 YouTube Shorts tracked for seven days, each with a card of open-web context (the topic and entities, public discourse, activity around related content). Their best offline model reached a rank correlation of 0.612 with day-7 views, and 0.677 when it kept adapting online as the results of earlier videos came in. In a like-for-like comparison, adding the web-context card to a content-only model raised the rank correlation from 0.448 to 0.518. The scope is English-language YouTube Shorts.
 
-Three things to keep in mind when reading these numbers. They come from models trained on platform-scale labelled data, which an individual creator does not have. They predict across creators, where some of the signal is who the creator is; predicting how one creator's video deviates from that creator's norm is harder. And a rank correlation of 0.7 means picking the better of two videos about three times in four.
+The studies use different targets and large datasets. Across creators, some predictive information comes from who posted the video. Estimating how a draft will compare with a single creator's usual performance is a separate task. Rank correlation alone does not determine the fraction of correct pairwise choices.
 
 ## 4. What early numbers add
 
@@ -59,7 +67,7 @@ Szabo and Huberman (2010) showed that on Digg, access counts from the first two 
 
 Cheng and colleagues (2014) predicted whether a cascade would double in size. After only the first five reshares, accuracy was 0.795 against a 0.5 chance level, and it rose as more reshares were observed. Timing features alone came within 0.025 of the full model, content features were weak predictors, and the sentiment of the caption text performed at chance.
 
-This is why the nowcast, not the pre-post forecast, is where most of the attainable accuracy is.
+These findings motivate a separate update when early observations are available.
 
 ## 5. What makes people share
 
@@ -79,7 +87,7 @@ What can fairly be said: this is one small study of one open model, not a test o
 
 ## 7. Forecasting practice
 
-Three ideas from the forecasting literature are built in:
+Three findings inform the forecast design.
 
 - **Start from the base rate.** Judging a case on its own features and ignoring how often such cases succeed is a known source of overconfidence. The account's own history is the reference class here.
 - **Average independent judgments.** Schoenegger and colleagues (2024) found that the aggregated forecasts of 12 language models on 31 binary questions were statistically indistinguishable from a crowd of 925 human forecasters. Hence the option of several independent judges.
@@ -89,13 +97,13 @@ Three ideas from the forecasting literature are built in:
 
 | Finding | Design decision |
 |---|---|
-| Outcomes are partly luck, even for identical content | Output is odds and a range, never a verdict; forecasts regress to the base rate |
+| Outcomes are partly luck, even for identical content | Output is odds and a range, with estimates pulled toward the base rate |
 | Creator history carries much of the predictable signal | Everything is measured against the account's own rolling baseline |
-| Trained multimodal models reach about 0.6 to 0.7; an untrained judge is unproven | Reliability starts low (0.25 to 0.35) and is replaced by measurement |
+| A score from an unmeasured judge has uncertain reliability | Reliability starts low (0.25 to 0.35) and is replaced by measurement |
 | Audio and text matter alongside frames | The analysis extracts a transcript and audio statistics, and what could not be heard is declared a blind spot |
 | Open-web context adds signal for view counts beyond the content itself | An explicit, evidence-backed context check with three scores |
 | Early spread predicts final size far better than content | Snapshot and nowcast, with the pre-post forecast as a prior |
-| Emotion and usefulness drive sharing; early branding hurts it | The `share_save` dimension of the rubric |
+| Emotion, usefulness and brand placement can affect sharing | The `share_save` dimension of the rubric |
 | Brain-response scores are unvalidated in public | A built-in head-to-head test, and stacking if the other score proves useful |
 | Aggregated model forecasts can match a human crowd | Optional independent judges, averaged |
 

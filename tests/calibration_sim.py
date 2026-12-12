@@ -35,7 +35,7 @@ def run(shape, n_hist, r_signal, accounts=400, tests=10, seed=1):
         lat = 3.5 + np.cumsum(rng.normal(0, 0.03, n)) + SHAPES[shape](u)
         sig = r_signal * u + math.sqrt(1 - r_signal ** 2) * rng.standard_normal(n)
         series.append((lat, sig))
-        _, rp = vf.rolling_rp(list(lat), 10)
+        _, rp = vf.rolling_rp(list(lat[:n_hist]), 10)
         for i in range(n_hist):
             if rp[i] is not None:
                 pool_s.append(sig[i])
@@ -51,7 +51,8 @@ def run(shape, n_hist, r_signal, accounts=400, tests=10, seed=1):
             fc = vf.make_forecast(float(sig[t]), measured, marg, base, "count", (2, 3, 10))
             cover.append(fc["quantiles"]["p10"] <= vf.from_latent(lat[t], "count") <= fc["quantiles"]["p90"])
             for k in hits:
-                hits[k].append((fc["p"][f"x{k}"], float(lat[t] - base >= math.log10(k)), fc["base"][f"x{k}"]))
+                hit = vf.from_latent(lat[t], "count") >= k * vf.from_latent(base, "count")
+                hits[k].append((fc["p"][f"x{k}"], float(hit), fc["base"][f"x{k}"]))
     row = {"shape": shape, "n_hist": n_hist, "r": measured, "cover": float(np.mean(cover))}
     for k, values in hits.items():
         a = np.array(values)

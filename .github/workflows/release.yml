@@ -9,10 +9,10 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Install ffmpeg
@@ -21,11 +21,12 @@ jobs:
         run: pip install numpy pillow
       - name: End-to-end tests
         run: python tests/run_tests.py
-      - name: Build the skill zip
+      - name: Regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Verify the Claude download and reuse it for release
         run: |
-          cd skills
-          zip -r ../virality-forecaster.zip virality-forecaster \
-            -x "virality-forecaster/evals/*" -x "*/__pycache__/*" -x "*.pyc"
+          python tools/build_skill.py --check
+          cp downloads/ali-yassine-virality-forecaster-claude-skill.zip virality-forecaster.zip
       - name: Publish the release
         run: gh release create "$GITHUB_REF_NAME" virality-forecaster.zip --title "$GITHUB_REF_NAME" --generate-notes
         env:

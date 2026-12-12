@@ -32,11 +32,10 @@ Why percentiles: the script converts each score to a position on a bell curve, w
 
 ## 2. Procedure
 
-For each dimension, in this order:
+Use two passes.
 
-1. Write the evidence: what you see or read, with timestamps. Facts only.
-2. Write what a typical video of this kind does on this dimension.
-3. Score the gap between the two.
+1. For all six dimensions, record concrete observations with timestamps or script lines. Identify the typical comparison in this niche.
+2. Assign each score from its own evidence and comparison. Include one actionable fix where the evidence supports it.
 
 Finish all six evidence notes before you score any dimension, and do not move one score because of another. If you cannot perceive what a dimension depends on (no audio, no transcript, script only), score that part 4 and add a line to `blind_spots`. A guess written as a score is the fastest way to make the forecast worse.
 
@@ -124,7 +123,7 @@ Reference points: 2 = nothing to add. 4 = a few people will share their own vers
 
 Question: will people watch it more than once?
 
-Look at: the last-frame-versus-first-frame similarity in `analysis.json`, duration, density.
+Check the last-frame-versus-first-frame similarity in `analysis.json`, duration and density. A static shot can have high similarity without a deliberate loop. Skip the ending comparison when only part of the clip was analyzed.
 
 Raises it: the end flows into the start, a reveal so quick it is worth a second look, detail that passes faster than it can be read once, a short runtime with the payoff at the very end.
 
@@ -156,7 +155,7 @@ Three scores from -2 to +2. They describe the moment, not the video. **The defau
 | `related_activity` | several comparable recent videos (same format, sound or angle) clearly beat their creators' norm | unknown or mixed | comparable recent videos are underperforming |
 | `freshness` | a new angle with little direct competition | ordinary | a late copy in a saturated wave |
 
-Context only moves count targets (views, likes, shares, comments, saves), and only by half as much as the content does. Rates such as completion are judged on content alone.
+Context gains are 0.5 for views, likes, shares and comments, 0.25 for saves, share rate and engagement rate, and zero for retention metrics. Supply dated evidence for any nonzero context. Keep an unverified claim neutral.
 
 ## 5. Anchored placement
 

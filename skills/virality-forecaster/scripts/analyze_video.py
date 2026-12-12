@@ -29,7 +29,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-HOOK_TIMES = [0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0]
+HOOK_TIMES = [step / 4 for step in range(13)]
 SHEET_LONG_EDGE = 1560          # keeps sheets inside what vision models read at full fidelity
 SCENE_THRESHOLD = 0.30          # ffmpeg scene-change score; 0.3-0.5 is the usual range
 SILENCE_FLOOR_DB = -50.0
@@ -153,8 +153,9 @@ def probe(path):
 def extract_frame(video, t, out_path, max_w=720):
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
            "-vf", f"scale='min({max_w},iw)':-2", "-q:v", "3", "-y", str(out_path)]
-    run(cmd)
-    return out_path.exists() and out_path.stat().st_size > 0
+    out_path.unlink(missing_ok=True)
+    code, _, _ = run(cmd)
+    return code == 0 and out_path.exists() and out_path.stat().st_size > 0
 
 
 def best_grid(n, tile_aspect):
@@ -540,7 +541,7 @@ def transcribe(video, limit_s, model_name, language):
     notes = [f"{f}; used {engine} instead" for f in failures]
     text = " ".join(seg["text"] for seg in segments).strip()
     if not text:
-        notes.append("no speech detected in the audio (music or ambient sound only)")
+        notes.append("the transcription engine detected no speech")
     speech_time = sum(seg["end"] - seg["start"] for seg in segments)
     return {
         "engine": engine,
@@ -578,8 +579,8 @@ def objective_flags(meta, pacing, motion, audio, transcript):
         if motion["letterbox_fraction"] >= 0.08 or motion["pillarbox_fraction"] >= 0.08:
             add("black_bars", f"black bars cover about {round(100 * max(motion['letterbox_fraction'], motion['pillarbox_fraction']))}% "
                               "of the frame (repurposed aspect ratio)")
-    if pacing["first_change_s"] is None and meta["duration_s"] >= 8:
-        add("single_shot", "no cut or abrupt visual change in the whole video")
+    if pacing["first_change_s"] is None and meta["analyzed_seconds"] >= 8:
+        add("single_shot", "no cut or abrupt visual change in the analyzed portion")
     elif pacing["first_change_s"] and pacing["first_change_s"] >= 6:
         add("long_first_shot", f"the first cut or abrupt visual change arrives at {pacing['first_change_s']}s")
     if min(meta["width"], meta["height"]) < 540:
@@ -615,6 +616,8 @@ def main():
         sys.exit(0 if env["ready"] else 1)
     if not args.video:
         ap.error("give a video path, or use --check")
+    if not math.isfinite(args.max_seconds) or args.max_seconds <= 0 or args.timeline_frames < 0:
+        ap.error("use positive --max-seconds and a nonnegative --timeline-frames count")
     if not env["ready"]:
         print_environment(env)
         sys.exit(1)
@@ -634,6 +637,7 @@ def main():
     notes = []
     if duration > args.max_seconds:
         notes.append(f"video is {duration:.0f}s; only the first {args.max_seconds:.0f}s were analyzed")
+        notes.append("the ending is outside the sample, so loop similarity is unavailable")
     meta["analyzed_seconds"] = round(limit, 2)
     last_t = max(0.0, limit - 0.12)
 
@@ -664,6 +668,8 @@ def main():
     pacing = pacing_stats(cuts, abrupt_changes(video, meta, limit), limit)
     frames, fps = lowres_frames(video, meta, limit)
     motion = motion_stats(frames, fps) if frames is not None else None
+    if motion and duration > limit:
+        motion["loop_similarity"] = None
     audio = audio_stats(video, limit) if meta["has_audio"] else None
 
     transcript = None
@@ -678,6 +684,10 @@ def main():
         notes.extend(more)
     elif not meta["has_audio"]:
         notes.append("no audio stream")
+    elif args.transcribe == "off":
+        notes.append("transcription disabled. Spoken words are unknown.")
+    elif audio and audio["is_effectively_silent"]:
+        notes.append("audio below the activity threshold. Transcription skipped.")
 
     result = {
         "video": dict(meta, path=str(video)),
@@ -712,13 +722,20 @@ def main():
               f"1-3s {motion_label(motion['s1_to_3'])} ({motion['s1_to_3']}), overall {motion['overall_label']} "
               f"({motion['mean']}); last frame vs first frame similarity {motion['loop_similarity']}")
     if audio:
-        print(f"  audio: sound starts at {audio['sound_starts_s']}s, mean {audio['mean_dbfs']} dBFS, "
+        onset = audio["sound_starts_s"]
+        start = f"sound starts at {onset}s" if onset is not None else "no sustained sound detected"
+        print(f"  audio: {start}, mean {audio['mean_dbfs']} dBFS, "
               f"silent {round(100 * audio['silent_ratio'])}% of the time")
     if transcript and transcript["text"]:
-        opener = transcript.get("words_first_3s") or transcript["text"][:120]
+        opener = transcript.get("words_first_3s")
         about = "" if transcript.get("timing") == "word-level" else "about "
-        print(f"  speech ({transcript['engine']}, language {transcript.get('language') or 'unknown'}): first word at "
-              f"{about}{transcript.get('first_word_s')}s; first 3 seconds: \"{opener}\"")
+        print(f"  speech ({transcript['engine']}, language {transcript.get('language') or 'unknown'}):", end=" ")
+        if transcript.get("first_word_s") is None:
+            print(f"untimed text excerpt: {transcript['text'][:120]!r}")
+        else:
+            print(f"first word at {about}{transcript['first_word_s']}s, "
+                  f"first 3 seconds: {opener!r}" if opener else
+                  f"first word at {about}{transcript['first_word_s']}s, no words timed in first 3 seconds")
     elif transcript:
         print("  speech: none detected")
     else:

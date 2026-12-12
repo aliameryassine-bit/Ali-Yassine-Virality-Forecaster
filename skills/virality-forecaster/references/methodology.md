@@ -20,17 +20,19 @@ How `vforecast.py` turns a judgment into numbers, and what each step assumes. Re
 Raw counts mostly measure account size, so every outcome is expressed relative to the account's recent norm.
 
 - Each value is put on a scale where "relative" means a difference: `log10(value + 1)` for counts, `log10(value)` for ratios such as shares per view, and the logit for rates between 0 and 1.
-- A post's baseline is the median of the 10 posts before it. Early posts, which do not have 10 posts behind them, borrow the posts right after them to fill the window, so every baseline rests on the same number of posts.
-- Relative performance `rp` is the value minus its baseline on that scale. For counts, `rp = 0.30` means twice the baseline and `rp = 1` means ten times.
-- The baseline used for a new forecast is the median of the last 10 settled posts. Posts younger than 7 days are left out because their numbers are still growing; posts recorded with `resolve` always count.
+- Use the median on the transformed scale of up to ten earlier usable results. Require two earlier values. The first two valid posts establish history and have no relative performance score. Appending later posts cannot change earlier baselines. With an even window the inverse-transformed median can differ from an arithmetic median.
+- For a new post, use the most recent settled history. Exclude dated posts younger than seven days by default. Rows recorded with `resolve` count as final. In a dated blind comparison, an earlier post must also have reached the chosen age at the time of the evaluated post. Where timestamps are missing, chronological file order is the only available check.
+- Subtract the baseline on the transformed scale to obtain `rp`. Use the original count to settle events. If the baseline is 100, a result of 200 hits 2× exactly. The corresponding position on the transformed scale is `log10(201) - log10(101)`. Store this event's raw threshold at forecast time. Beating the baseline requires strictly more. Multiples and fixed goals include equality.
+- Rates bounded by 0 and 1 retain zeros and ones, clipped slightly inward for the logit. The positive-ratio model requires nonzero values for share rate, engagement rate and average watch fraction. Avoid using it as a summary of all posts when zeros are common.
 
 ## 2. The account's own distribution
 
-The spread of past `rp` values is the reference class: it gives the base rates ("15% of your posts reach 2x") before anything is known about the new video.
+The distribution of past `rp` values gives the model base rates before considering the draft. These are smoothed estimates. A literal count of prior hits can differ.
 
-- The distribution is kept as an empirical quantile function. The i-th smallest of n past values sits at probability i/(n+1), which makes "a new post lands below the i-th smallest" correct on average for any distribution.
-- With few posts the empirical shape is noisy, so it is blended with a two-piece normal curve (separate spread above and below the median, because view counts are skewed). The data gets weight n/(n+8).
-- Beyond the best and worst posts ever observed, the curve continues with a normal tail using the upper or lower spread. This is what gives a non-zero chance of 10x to an account that has never had one.
+- Sort the n historical differences and place the i-th value at i/(n+1). Interpolate between them on a normal quantile scale.
+- Blend the empirical shape with a two-piece normal curve, allowing different spreads above and below the median. The empirical weight is n/(n+8). With fewer than three differences, center the smooth component at zero. Treat sparse histories as low confidence.
+- Extrapolate past observed extremes with a normal tail on each side. Events beyond the observed history depend strongly on this assumption. Skip multiples when the baseline is zero.
+- Without three usable results for a target, report at most a rough model percentile. Withhold account-specific odds and ranges for that target.
 
 ## 3. From sub-scores to one signal
 
@@ -61,10 +63,12 @@ The spread of past `rp` values is the reference class: it gives the base rates (
 
 The signal and the outcome are modelled as jointly normal with correlation `r`, the judge's reliability, after both are put on a bell-curve scale. Given the signal, the outcome's position is then normal with mean `r * z` and variance `1 - r^2`.
 
-- The chance of reaching a threshold is the upper tail of that distribution beyond the threshold's position in the account's distribution.
+- The chance of reaching a threshold is the upper tail beyond its position in the account's distribution. For a count goal G, transform it as `log10(G + 1) - baseline_latent`. For a multiple k, set G to k times the original baseline. The same thresholds drive the printed odds and outcome checks.
 - The range comes from mapping the 10th, 25th, 50th, 75th and 90th percentiles of that distribution back through the account's quantile function.
 - With `r = 0` the forecast equals the account's base rates exactly. With `r = 0.25`, a top-10% signal moves the expected result only from the 50th to about the 63rd percentile. This is regression to the mean, applied on purpose: a judgment gets exactly as much say as it has earned.
 - A consequence worth knowing: when reliability is high, a mildly positive signal can lower the chance of an extreme hit below the base rate, because the forecast has become narrower around "somewhat above average".
+
+For `--edits`, apply each proposed change separately to the original judgment and recompute the forecast with the same reliability and baseline. Sort by the change in percentage points on the view goal or, without a goal, on beating baseline. A proposed shift in a sub-score is subjective. Testing it on viewers is the way to measure its effect. Use `--set` for combined changes.
 
 ## 5. Reliability
 
@@ -75,7 +79,7 @@ The signal and the outcome are modelled as jointly normal with correlation `r`, 
 
 ## 6. Ranking variants
 
-Pairwise judgments are fitted with a Bradley-Terry model (MM algorithm). A margin of 1, 2 or 3 counts as 0.62, 0.75 or 0.88 of a win, a tie as half. Each item also plays one drawn game against a phantom average item, which keeps strengths finite when an item wins everything. The judge's preference `p` for the top item over the runner-up becomes a calibrated chance `Phi(r * Phi^-1(p) / sqrt(1 - r^2))`: with the starting reliability of 0.25, a 68% preference becomes about 55% and even an 88% preference only 62%. The script calls 65% or more a clear pick, 55 to 64% a lean, and anything lower a toss-up. Using the reliability of single-video judgments for comparisons between variants is an assumption; variants of one idea differ less than different videos do, so it is unlikely to be too cautious.
+Pairwise judgments are fitted with a Bradley-Terry model (MM algorithm). A margin of 1, 2 or 3 counts as 0.62, 0.75 or 0.88 of a win, a tie as half. Each item also plays one drawn game against a phantom average item, which keeps strengths finite when an item wins everything. The judge's preference `p` for the top item over the runner-up becomes a model estimate `Phi(r * Phi^-1(p) / sqrt(1 - r^2))`: with the starting reliability of 0.25, a 68% preference becomes about 55% and even an 88% preference only 62%. The script calls 65% or more a clear pick, 55 to 64% a lean, and anything lower a toss-up. Using the reliability of single-video judgments for comparisons between variants is an assumption. Require both presentation orders for every pair. A flip can offset the first vote. The modeled chance has no independent A/B calibration.
 
 ## 7. Nowcasting
 
@@ -85,35 +89,36 @@ Early and final popularity are close to linearly related on a log scale, which i
 - With fewer than 10 such videos the slope is fixed at 1 (a constant multiplier); with more it is estimated and shrunk toward 1.
 - The range is a Student-t prediction interval, so it is wide when few past videos exist.
 - If a pre-post forecast exists for the video, the two estimates are combined by precision on the log scale. The early signal usually gets nearly all the weight.
-- The forecast never goes below the views already counted.
+- The forecast never goes below the views already counted. Reuse the pre-post baseline and view goal when available. A corrected snapshot replaces the same age for the same video. Recomputing a checkpoint replaces its open estimate.
+- Report interval coverage by age and show the number of unique posts. Multiple checkpoints of one video share a final count and are dependent.
 
 ## 8. Scoring and head-to-head tests
 
 - **Ranking skill**: Spearman rank correlation between the signal and realised relative performance, with a 95% bootstrap interval (2000 resamples), and pairwise accuracy (how often the higher-rated of two videos did better).
-- **Calibration**: Brier score of each probability against what happened, compared with the Brier score of always quoting the base rate. Skill above 0 means the forecast added information.
+- **Calibration**: Brier score of each probability against what happened, compared with the Brier score of always quoting the base rate. Brier skill above 0 means the forecast had lower squared error on this sample. Score even if every observation has the same outcome. Omit relative skill when the base-rate error is zero. Different absolute goals are separate events.
 - **Coverage**: how often the 80% range contained the outcome. Far below 80% means overconfidence.
-- **Head-to-head**: for another predictor's scores on the same videos, the difference in rank correlation with a paired bootstrap interval. A difference whose interval includes 0 is not a win.
-- **Stacking**: with 30 or more videos, a ridge regression on the normal scores of the judge signal and the external scores predicts the normal score of the outcome. Its leave-one-out rank correlation is reported and used as the reliability of the blend.
+- **Head-to-head**: use the intersection with another predictor's scores. Report the observed difference of Spearman correlations on this subset with a paired bootstrap interval. If the interval spans zero, report no clear winner. A constant signal has no defined correlation. Exclude posts already logged for live evaluation of that target. The usual bootstrap assumes exchangeability and can understate uncertainty for serially related posts.
+- **Stacking**: with 30 or more videos, a ridge regression on the normal scores of the judge signal and the external scores predicts the normal score of the outcome. Recompute all ranks using only the training rows in each leave-one-out fold. Score the held-out predictors against those rows. Estimate reliability by shrinking the resulting rank correlation toward the prior. Compare it with the judge alone on the matched rows before supplying external scores. Leave-one-out can train on later videos. Use subsequent live results for a prospective check.
 
 ## 9. What simulation shows
 
-`vforecast.py selftest` and `tests/calibration_sim.py` in the repository simulate accounts whose true distribution is known, give the forecaster a signal of known quality, and check the output against what happens. Results from `calibration_sim.py` (400 accounts and 4,000 forecasts per row; the signal's true correlation with quality is 0.5, and its reliability is measured the way a backtest would measure it, at about 0.44 to 0.45):
+Run `python tests/calibration_sim.py` to reproduce this table. Each row represents 400 simulated accounts, ten successive forecasts per account and a simulated signal with a true correlation of 0.5 with latent quality. Estimate its reliability on the initial history only. At each step, use only results before the current post for the baseline and distribution.
 
 | Tail shape | Posts of history | 80% range held | P(2x): forecast / observed | P(3x): forecast / observed | P(10x): forecast / observed | Brier skill, 2x |
 |---|---|---|---|---|---|---|
-| normal | 8 | 83.0% | 23.1% / 20.9% | 13.1% / 10.4% | 1.8% / 0.5% | +0.11 |
-| normal | 30 | 80.3% | 21.5% / 21.8% | 11.1% / 10.8% | 1.1% / 0.4% | +0.13 |
-| normal | 80 | 82.8% | 21.5% / 21.9% | 10.7% / 9.6% | 0.8% / 0.4% | +0.12 |
-| skewed | 8 | 83.5% | 24.8% / 22.6% | 15.7% / 13.4% | 3.4% / 2.1% | +0.11 |
-| skewed | 30 | 81.2% | 23.4% / 23.8% | 14.0% / 14.0% | 2.8% / 2.0% | +0.13 |
-| skewed | 80 | 82.7% | 23.5% / 23.9% | 13.7% / 13.1% | 2.5% / 1.9% | +0.13 |
-| occasional breakouts | 8 | 82.2% | 20.0% / 16.2% | 11.5% / 7.9% | 3.5% / 2.9% | +0.10 |
-| occasional breakouts | 30 | 80.1% | 17.3% / 17.2% | 9.3% / 8.6% | 3.3% / 3.0% | +0.12 |
-| occasional breakouts | 80 | 82.9% | 17.0% / 16.8% | 8.6% / 7.7% | 3.3% / 2.6% | +0.11 |
+| normal | 8 | 81.1% | 23.8% / 20.9% | 13.9% / 10.4% | 1.9% / 0.5% | +0.10 |
+| normal | 30 | 80.9% | 21.8% / 21.8% | 11.5% / 10.8% | 1.2% / 0.4% | +0.13 |
+| normal | 80 | 82.8% | 21.5% / 21.9% | 10.8% / 9.6% | 0.9% / 0.4% | +0.12 |
+| skewed | 8 | 82.0% | 24.9% / 22.6% | 15.8% / 13.4% | 3.4% / 2.1% | +0.10 |
+| skewed | 30 | 81.9% | 23.6% / 23.8% | 14.1% / 14.0% | 2.9% / 2.0% | +0.13 |
+| skewed | 80 | 83.0% | 23.5% / 23.9% | 13.7% / 13.2% | 2.5% / 1.9% | +0.13 |
+| occasional breakouts | 8 | 81.3% | 21.0% / 16.2% | 12.1% / 7.9% | 3.5% / 2.9% | +0.09 |
+| occasional breakouts | 30 | 80.8% | 17.6% / 17.2% | 9.6% / 8.6% | 3.4% / 3.0% | +0.12 |
+| occasional breakouts | 80 | 83.2% | 17.0% / 16.8% | 8.7% / 7.7% | 3.3% / 2.6% | +0.11 |
 
-Reading: the 80% ranges hold 80 to 84% of the time from 8 posts of history upward. With 30 or more posts the odds of 2x and 3x are within about a point of what happens; with only 8 posts they run two to four points high. The odds of 10x run high for accounts whose results have thin tails (about 1% forecast against 0.4% observed), because the method always leaves room beyond the best post seen so far. A judge with no signal reproduces the base rates exactly (Brier skill 0.000).
+Across these settings, 80% intervals covered 80.8% to 83.2% of results. With eight initial posts, 2× odds ran up to 4.8 percentage points high. In the normal setting with 30 initial posts, the model estimated 10× at 1.2% while 0.4% reached it. Very rare events need particular caution. In the separate zero-signal check with 30 posts, Brier skill for 2× rounded to 0.000.
 
-This validates the arithmetic under the model's own assumptions. It says nothing about how well any judge reads a video; only a backtest on real videos does.
+This checks the numerical model on simulated data. It cannot measure a judge's ability to read a real video.
 
 ## 10. Assumptions and limits
 

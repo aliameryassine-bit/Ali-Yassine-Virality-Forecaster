@@ -2,62 +2,38 @@
 
 Created by Ali Yassine.
 
-A Claude skill that forecasts how a short-form video will perform, as honest odds against your own track record, then checks itself against what really happened.
+Estimate how a TikTok, Instagram Reel, YouTube Short or Snapchat Spotlight post might perform against your own recent results. Compare openings before publishing, update the forecast after posting and check it against the final numbers. For paid ads, compare retention and engagement rates under similar distribution conditions.
 
-Works for TikTok, Instagram Reels, YouTube Shorts, Snapchat Spotlight and social video ads.
+**[Download the Claude skill](downloads/ali-yassine-virality-forecaster-claude-skill.zip?raw=true)** · [Try the example](#try-the-example) · [See the method](skills/virality-forecaster/references/methodology.md)
 
-## Why not just a virality score?
+## What would I change before posting?
 
-A score computed from the clip alone misses most of what decides how a video does:
+The sample account has 40 fictional coffee videos. A typical post gets about 7,190 views. The draft has a strong opening, but at 0:09 the viewer spends six seconds watching a demonstration without a new instruction.
 
-- **Identical content gets very different results.** In an online music market with 14,341 participants, success was partly luck: the best songs rarely did poorly and the worst rarely did well, but anything else could happen (Salganik et al., 2006). Identical photos reposted on Facebook reached very different sizes (Cheng et al., 2014).
-- **Even the best trained models only get part of it.** Models built on datasets of 14,000 to 120,000 labelled videos reach rank correlations of about 0.6 to 0.7 with real outcomes (Sun et al., 2025; Heo & Lee, 2026). On Twitter, the best models explained less than half of the variance in how far posts spread, even with rich data on users and content (Martin et al., 2016).
-- **Early numbers beat content.** After seeing only the first five reshares, whether a Facebook cascade would double was predicted correctly 79.5% of the time, against 50% by chance (Cheng et al., 2014).
+| Seven-day outcome | Draft forecast | Account base rate |
+|---|---:|---:|
+| Reach 10,000 views | 34% | 28% |
+| Beat the current baseline | 61% | 53% |
+| Reach twice the baseline | 20% | 16% |
+| Reach three times the baseline | 9% | 7% |
+| Reach ten times the baseline | 0.9% | 0.7% |
 
-So instead of one number, this skill gives you:
+The forecast median is **8,600 views** with an 80% interval of **3,300 to 18,000**. Confidence is low because the judge has no scored forecasts on this account. The base rates are smoothed estimates from past results.
 
-| Typical predictor | Virality Forecaster |
-|---|---|
-| One score from the clip | Odds of beating your usual, and of reaching 2x, 3x or 10x it |
-| The same answer for every account | Measured against your own history and base rates |
-| No way to check it | Logs every forecast and scores it: rank correlation, Brier score, range coverage |
-| Stops when you post | Updates from your first-hour numbers |
-| A black box | Every number comes from a documented script; the judgment is written down with evidence |
+The first edit to try is cutting the six-second stretch to two seconds. If that moves the hold score from 4.5 to 5.5, the model increases the chance of hitting 10K by 2.0 percentage points. Improving the first frame from 5.5 to 6 moves it by 1.2 points in a separate scenario. Both estimates depend on the assumed scores. Test one change at a time to measure what works.
 
-## What a forecast looks like
+## What changed in 0.2.0
 
-Real output on the sample account in `examples/` (a fictional coffee creator with 40 past posts):
+- Set a view goal such as 10K. Carry it from the original forecast through early updates and the final scoreboard.
+- Compare proposed edits individually. Previewing a change leaves your scoring history intact.
+- Count exact multiples correctly. A post ending at 200 views against a baseline of 100 hits 2×.
+- Keep later posts out of earlier baselines. Compare predictors on the same videos and show uncertainty.
+- Correct a checkpoint by entering it again. Each post counts once per age in the nowcast report.
+- Get creative feedback when history is missing. Account-specific odds require at least three usable results per metric.
 
-```
-FORECAST  views  video: draft-moka-pot-myth
-  signal: content z=+0.68, context +0.21 -> z=+0.78  (scored against the general scale; 1 judge)
-  reliability used: r=0.25  [prior]
-  after regression to the mean: expected near the 58th percentile of this account's posts
-
-  P(beats the current baseline) =   63%   (base rate 55%)
-  P(lands in this account's top quarter) =   31%   (base rate 25%)
-  P(reaches 2x the baseline or more) =   19%   (base rate 15%)
-  P(reaches 3x the baseline or more) =    9%   (base rate 7%)
-  P(reaches 10x the baseline or more) =    1%   (base rate 0.5%)
-  likely range (80%): 3,300 to 17,000 views, median 8,600  (baseline 7,190)
-
-  confidence: LOW
-    - reliability is mostly a prior (0 scored forecasts on this account; 15+ needed)
-```
-
-The odds move only a little away from the base rates because the judging has not been measured on this account yet. That is deliberate: a forecaster that has not proven itself should not sound sure. As forecasts are resolved, or after a backtest, the measured reliability replaces the assumed one.
-
-## Does it beat Higgsfield's Virality Predictor?
-
-That depends on your videos, and the skill can measure it. Give it about 30 of your past videos with their final views and Higgsfield's score for each. Claude judges them blind (without seeing the results) and the script reports both tools' rank correlation with your real results, plus the difference with a confidence interval. If Higgsfield's score turns out to carry information, the skill blends it in, so you keep the best of both.
-
-What is known as of 14 November 2026: Higgsfield's product page publishes no accuracy figures. One independent study of an open brain-response model (TRIBE) on 48 popular YouTube videos found no significant link with replays, views or likes (Sahu & Pandey, 2026); that study did not test Higgsfield's product. Details and sources are in [`evidence.md`](skills/virality-forecaster/references/evidence.md).
-
-This project is not affiliated with Higgsfield.
+When upgrading, run `python3 skills/virality-forecaster/scripts/vforecast.py profile --data <your-account-folder>` to rebuild from stored history. Old probabilities stay as issued. Rerun a blind backtest if you want to replace previous calibration with the revised method.
 
 ## Install
-
-**[Download the Claude-ready skill ZIP](downloads/ali-yassine-virality-forecaster-claude-skill.zip?raw=true)**
 
 **Claude Code**
 
@@ -73,7 +49,7 @@ Or copy `skills/virality-forecaster` into `~/.claude/skills/` (all your projects
 1. [Download the Claude-ready skill ZIP](downloads/ali-yassine-virality-forecaster-claude-skill.zip?raw=true). Do not use GitHub’s **Code → Download ZIP**, which contains the full repository.
 2. In Claude, go to Customize > Skills, click **+**, then **Create skill** > **Upload a skill**, and upload the skill ZIP without extracting it.
 
-Code execution needs to be on (Settings > Capabilities). See Anthropic's guide: [Use skills in Claude](https://support.claude.com/en/articles/12512180-use-skills-in-claude).
+Code execution needs to be on (Settings > Capabilities). See Anthropic’s guide [Use skills in Claude](https://support.claude.com/en/articles/12512180-use-skills-in-claude).
 
 **Requirements**
 
@@ -81,52 +57,76 @@ Code execution needs to be on (Settings > Capabilities). See Anthropic's guide: 
 - `ffmpeg` and `ffprobe`
 - Optional, to read the spoken words: `pip install sherpa-onnx` (downloads a Whisper model from GitHub on first use) or `pip install faster-whisper` (downloads from Hugging Face)
 
-Claude installs missing Python packages itself when it can.
+Use `--transcribe off` for offline video analysis or `--transcript-file` for text you already have.
 
 ## Use it
 
-Just talk to Claude. For example:
+Try a question like one of these.
 
-- "Will this go viral? My last 10 TikToks got 5300, 4100, 12000, ... views." (attach the video)
+- "Will this go viral? My last 10 TikToks got 5300, 4100, 12000, 3900, 7200, 6100, 4800, 9100, 5500, 6600 views after a week. Can I reach 10K?" (attach the video)
 - "Which of these two hooks should I post?" (attach both)
 - "Here's my script for tomorrow's Reel. What will hurt it?"
 - "Posted an hour ago, 1.4K views and 22 shares. Is it taking off?"
 - "It finished the week at 18,400 views." (scores the forecast)
 - "Here are my last 30 videos and their views. How accurate are you, compared with Higgsfield?"
 
-The skill keeps a small data folder per account (`virality-data/`). In sandboxes that are wiped after each chat, it exports the folder as a zip; bring it back next time so your track record carries over.
+The skill keeps a small data folder per account (`virality-data/`). In temporary sessions it exports a private archive. Bring it back next time to keep your history.
+
+## Try the example
+
+From the repository root, use a fresh sample folder. The sample scores and context are fictional. The example uses all 40 rows as settled history.
+
+```sh
+VF=skills/virality-forecaster/scripts/vforecast.py
+D=virality-data/example-coffee
+python3 "$VF" profile --data "$D" --platform tiktok --history examples/history_sample.csv --min-age-days 0
+python3 "$VF" forecast --data "$D" --judge examples/judge_sample.json --goal 10K --no-log
+python3 "$VF" forecast --data "$D" --judge examples/judge_sample.json --goal 10K --edits
+python3 "$VF" rank --data "$D" --pairs examples/pairs_sample.json
+```
+
+For a real account, keep the default seven-day maturity filter unless you have another consistent outcome horizon. Omit `--no-log` to record a real forecast. See [accepted formats and examples](skills/virality-forecaster/references/data-formats.md) for CSV columns, judge files, checkpoints and goals.
 
 ## How it works
 
-1. **Perception.** `analyze_video.py` turns the video into evidence Claude can judge: a sheet of the first three seconds at quarter-second steps, a timeline sheet, cuts and jump cuts, motion, when sound starts, loudness, and a transcript.
-2. **Judgment.** Claude scores six dimensions (stop power, hold, share/save, comment trigger, rewatch, audience fit) on a 1 to 7 scale anchored to percentiles, writing the evidence before each score. Optional: a web check of the topic's momentum, comparison against your past videos with known results, and independent judges averaged together.
-3. **Calibration.** `vforecast.py` turns the judgment into odds against your own distribution of results relative to your rolling baseline, pulled toward your base rates by how reliable the judging has proven to be.
-4. **Nowcast.** After posting, your early views are compared with how your past videos grew, and the forecast is updated.
-5. **Scoreboard.** Every forecast is scored against the outcome. The measured reliability feeds back into step 3.
+1. **Inspect the video.** `analyze_video.py` samples the opening at quarter-second intervals. It produces a timeline, pacing and motion measurements, sound onset and an optional transcript.
+2. **Judge the creative.** Claude records observations before rating stop power, hold, share and save potential, comment trigger, rewatch potential and audience fit. The [rubric](skills/virality-forecaster/references/rubric.md) defines each score on a 1–7 scale.
+3. **Estimate the odds.** `vforecast.py` combines the judgment with the account's distribution of results relative to its rolling baseline. With weak evidence it keeps odds close to the base rates.
+4. **Update after posting.** The skill compares early views with previous posts at a similar age. A numeric projection requires five or more comparable posts with final counts.
+5. **Score the outcome.** The scoreboard checks probabilities and ranges against real results. It updates reliability for future forecasts.
 
-Claude does the judging; the script does all the arithmetic, so no probability comes from the model's intuition. The full method and its assumptions are in [`methodology.md`](skills/virality-forecaster/references/methodology.md).
+Claude supplies the judgments. The script calculates the probabilities. Read the [methodology](skills/virality-forecaster/references/methodology.md) for formulas and assumptions.
 
 ## How accurate is it?
 
-- **The arithmetic is checked.** On 400 simulated accounts per setting, the 80% ranges contained the outcome 80 to 84% of the time, and the odds of a 2x or 3x breakout were within about a point of what happened once an account had 30 or more posts (two to four points high with only 8). Run `python tests/calibration_sim.py` to reproduce this.
-- **The judging is measured, not assumed.** It starts with a deliberately low assumed reliability (a correlation of 0.25), so early forecasts stay close to your base rates and are not confidently wrong. Each backtest and each resolved forecast replaces that assumption with a measurement on your own account.
-- **Nobody can promise virality.** The aim is the best-calibrated odds the evidence allows, and an honest record of how good they turned out to be.
+The initial view forecast assumes a modest correlation of 0.25 between the judgment and the outcome. After at least five eligible results, the skill begins combining measured reliability with that starting assumption. Read the sample size, uncertainty interval, Brier score and 80% coverage together. Sparse history makes rare breakouts especially hard to estimate.
+
+In the included simulation, 80% intervals contained the outcome 80.8% to 83.2% of the time across nine settings. With only eight initial posts, predicted 2× frequencies exceeded observed frequencies by as much as 4.8 percentage points. These results test the arithmetic under simulated assumptions. Real-world predictive accuracy depends on the creator, footage, judgment and outcomes.
+
+### Does it beat Higgsfield?
+
+There is no head-to-head result here on real creator data. Compare blind judgments with another predictor's pre-publication scores on the same posts. Aim for 30 or more eligible videos plus earlier history for the baselines. Check the paired interval for the difference in rank correlation. An interval spanning zero supports no clear winner. An optional blend can be evaluated separately. For background, see [evidence and limitations](skills/virality-forecaster/references/evidence.md).
+
+This project is independent of Higgsfield.
 
 ## Your data
 
-Everything is stored as plain files in a folder you choose. The scripts make no network calls except to download a speech-to-text model the first time. Claude sees the frames and transcript, as with any file you share with it, and runs a few web searches when it checks whether a topic is trending.
+Keep one private data folder per account, platform, distribution type and outcome horizon. The optional speech engines may download models. Claude sees the frames and transcripts you share. Trend checks can involve public web searches. Keep data exports private because they may contain captions, transcripts, paths and analytics.
 
 ## Development
 
 ```
-python tests/run_tests.py                                         # 41 end-to-end checks on a synthetic account
+python tests/run_tests.py                                         # end-to-end checks
+python -m unittest discover -s tests -v                            # regression cases
+python tools/build_skill.py                                        # rebuild the Claude download
+python tools/build_skill.py --check                                # verify archive contents
 python tests/calibration_sim.py                                   # calibration on simulated accounts
 python skills/virality-forecaster/scripts/vforecast.py selftest   # quick statistical self-test
 ```
 
 Skill test cases for `claude plugin eval` are in `skills/virality-forecaster/evals/`.
 
-To publish a release, tag it (`git tag v0.1.0 && git push --tags`). The release workflow runs the tests and attaches `virality-forecaster.zip`.
+After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.2.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
 
 ```
 .claude-plugin/          plugin and marketplace manifests (Claude Code)
@@ -136,12 +136,13 @@ skills/virality-forecaster/
   references/            rubric, data formats, methodology, evidence
   evals/                 test cases
 examples/                sample history, judge file and pairs file
-tests/                   end-to-end tests and calibration simulation
+tests/                   end-to-end tests, regressions and calibration simulation
+tools/build_skill.py     build or verify the installable skill
 ```
 
 ## Contributing
 
-The most useful contribution is a backtest result: rank correlation, number of videos, platform and niche (no personal data needed). It shows where the rubric works and where it does not. Changes to the rubric or the weights should come with backtest evidence.
+For a backtest contribution, share the rank correlation, sample size, platform and niche without personal data. Include backtest evidence with proposals to change the rubric or weights.
 
 ## References
 

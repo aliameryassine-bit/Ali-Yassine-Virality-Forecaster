@@ -2,6 +2,14 @@
 
 Use this when a user asks how accurate a prediction can be, why the forecast is so cautious, or how this compares with a tool that prints a virality score. Keep the results of this project separate from published studies.
 
+## Project results for 0.6.0
+
+A locked comparison against 0.5.0 on 27,743 drafts from 1,509 creators lowered mean absolute log₁₀(views + 1) error by 2.10% locally (paired 95% creator interval 1.70–2.50%) and 1.80% in noncommercial research mode (1.44–2.17%). The local update improved 1.49% (1.08–1.95%) on 27,600 posts from 1,476 creators. Research updates stayed unchanged. Draft 80% range coverage was 79.70% locally and 80.48% in research. Local coverage among creators with 100K+ followers was only 74.79%. The local doubling probability averaged 16.45% versus 14.71% observed. Treat any single percentage as uncertain.
+
+The default ranked different posts correctly in 54.17% of 36,183 same-creator, same-day pairs, versus 53.11% previously, with half credit for tied predictions. This cannot tell us whether a specific edit will help. Precise predictions for new creators remain unsupported. With five measured pairs exposed, the research update's 80% interval covered 76.35% of outcomes.
+
+The comparison used unflagged short TikToks published February 1 through March 13, 2025, a neutral draft judgment and calendar-day observations. Neither paid reach nor exact hours were verified. These accounts were excluded from the 0.5.0 training and evaluation. Prior 0.4.0 work included some of the same outcomes. Treat the results as exploratory. See the [complete benchmark](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/creator-forecast-04/benchmarks/investigation) for data attribution, uncertainty and negative results. The additional research fit uses the same restricted source and earlier training cutoff as 0.5.0. The optional parameters stay separate from the local path.
+
 ## Project results for 0.5.0
 
 On February 1–March 13, 2025 publications from creators excluded from this training cycle, the default local draft model lowered mean absolute log₁₀(views + 1) error by 1.97% against 0.4.0. The optional research model lowered it by 4.12% (95% creator bootstrap interval 3.64–4.60%) on 49,308 drafts from 1,717 creators. Research day-one updates reduced error by 5.01% (2.33–7.01%) on 49,188 posts from 1,714 creators. The default day-one method is unchanged.

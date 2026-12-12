@@ -1,6 +1,10 @@
 # TikTok validation
 
-## Current 0.5.0 review
+## Current 0.6.0 review
+
+Read the [0.6.0 research and results](investigation/README.md), [source audit](investigation/sources.md), [rolling comparisons](investigation/rounds.md) and [locked assessment](investigation/reserved.json). The reserved accounts are distinct from the 0.5.0 training and test groups. Earlier 0.4.0 work still limits independence. This comparison uses different samples from the tables below.
+
+## 0.5.0 review
 
 Read the [chronological comparison](cycle/README.md), [predeclared rules](cycle/protocol.md), [experiment log](cycle/rounds.md) and [held-out scores](cycle/final.json). The studies below describe earlier versions and different cohorts. Do not add the reported reductions.
 

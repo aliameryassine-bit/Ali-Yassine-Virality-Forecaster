@@ -22,13 +22,15 @@ The forecast median is **8,600 views** with an 80% interval of **3,300 to 18,000
 
 The first edit to try is cutting the six-second stretch to two seconds. If that moves the hold score from 4.5 to 5.5, the model increases the chance of hitting 10K by 2.0 percentage points. Improving the first frame from 5.5 to 6 moves it by 1.2 points in a separate scenario. Both estimates depend on the assumed scores. Test one change at a time to measure what works.
 
-## What changed in 0.5.0
+## What changed in 0.6.0
 
-- **Default account model.** Recent comparable TikToks have more influence. With only 3–9 earlier posts the model uses a median and a wider range. The default day-one update stays on the 0.4.0 calculation.
-- **Optional research model.** For noncommercial research on organic TikToks, use `--model research` for the strongest measured forecasts. It estimates the low, middle and high outcomes separately. It runs on your computer using the bundled numerical trees. No training package, web request or upload is required.
-- **Check the tradeoff.** Use `--model legacy` for the exact 0.4.0 approach on the same inputs. Replays compare the errors on earlier posts. Declared organic and promoted posts belong in separate profiles.
+- **Before posting**, use day-one views from your last week of uploads while you wait for their seven-day totals. The local model also checks how the amount of caption and on-screen text relative to length has related to views on this account. The direction can differ between creators.
+- **After posting**, the default can use earlier likes, shares, comments and saves to estimate how much growth is left after day one. It preserves the previous method with fewer than ten paired results, incomplete inputs or a logged draft prior.
+- **For noncommercial research**, use `--model research`. Its new draft estimate combines two sets of quantiles when recent earlier readings exist. Its day-one fit is unchanged. The default `--model local` needs no panel parameters. Compare with `--model local05`, `--model research05` or `--model legacy` for 0.4.0.
 
-[Read the locked benchmark](benchmarks/cycle/README.md) · [See the experiments we kept and rejected](benchmarks/cycle/rounds.md) · [Try it on your history](#test-the-creator-model)
+For a recent post, include `video_id`, `posted_at`, `duration_s`, `views_24h` and optionally `views_day0` in the history CSV. Leave `views` empty until the seven-day total is known. Keep readings on a consistent schedule. A missing count is different from zero. The [data guide](skills/virality-forecaster/references/data-formats.md) explains the timing rules.
+
+[Read the locked benchmark](benchmarks/investigation/README.md) · [See the experiments](benchmarks/investigation/rounds.md) · [Try it on your history](#test-the-creator-model)
 
 ### Capabilities retained from 0.4.0
 
@@ -41,7 +43,7 @@ Existing account folders work as they are. Rebuild the profile when new posts ma
 
 ## Install
 
-For the **0.5.0 review build**, use the ZIP linked above or copy the skill folder from the `creator-forecast-04` branch. The marketplace commands below follow the repository's default branch, which may have an earlier version.
+For the **0.6.0 review build**, use the ZIP linked above or copy the skill folder from the `creator-forecast-04` branch. The marketplace commands below follow the repository's default branch, which may have an earlier version.
 
 **Claude Code**
 
@@ -109,7 +111,7 @@ python3 "$VF" forecast --data "$D" --judge examples/judge_sample.json --goal 10K
 python3 "$VF" backtest-nowcast --data "$D" --age-min 1440
 ```
 
-For this fictional account, the local draft forecast is 7,000 median views and a 31% chance of reaching 10K against a 28% model base rate. On the 29 earlier drafts with at least ten predecessors, mean absolute log error is 0.20300 compared with 0.20612 for 0.4.0 and 0.21033 for the recent median. Seven thinner cases appear separately. These sample numbers illustrate the commands only. With real data, check your own account before choosing a method.
+For this fictional account, the local draft forecast is 7,000 median views and a 31% chance of reaching 10K against a 28% model base rate. On the 29 earlier drafts with at least ten predecessors, mean absolute log error is 0.20257 compared with 0.20612 for 0.4.0 and 0.21033 for the recent median. Seven thinner cases appear separately. These sample numbers illustrate the commands only. With real data, check your own account before choosing a method.
 
 For a **noncommercial research comparison**, keep the example folder and run the following. Choose one profile per platform, distribution type and target horizon. The optional fit is restricted to seven-day TikTok views. It uses measured first-day counters when supplied. If your own earlier results favor the legacy model, use `--model legacy`. Never describe the fitted numbers as a measured edit effect.
 
@@ -154,17 +156,20 @@ Claude supplies the judgments. The script calculates the probabilities. Read the
 
 ## How accurate is it?
 
-We locked the code and parameters after four earlier rolling comparisons, then tested one later TikTok window. The table shows relative reductions in mean absolute error of log₁₀(seven-day views + 1) against 0.4.0. All rows compare matched posts. The draft comparison uses a neutral judgment.
+The following results compare 0.6.0 with 0.5.0 on the same TikToks. We selected the changes on four earlier monthly tests. The locked comparison uses different creators from both 0.5.0 fitting and evaluation. Some outcomes appeared in 0.4.0 work, so the results remain exploratory. Error is the mean absolute difference in log₁₀(seven-day views + 1). Lower is better. The draft comparison holds creative judgments neutral.
 
-| Route | Posts / creators | Log error before → after | Reduction (95% interval) | 80% coverage before → after |
+| Forecast | Posts / creators | Log error before → after | Reduction (95% interval) | 80% coverage before → after |
 |---|---:|---:|---:|---:|
-| Default local draft | 49,308 / 1,717 | 0.28123 → 0.27569 | 1.97% (1.58–2.37%) | 74.6% → 77.8% |
-| Research draft | 49,308 / 1,717 | 0.28123 → 0.26965 | 4.12% (3.64–4.60%) | 74.6% → 79.5% |
-| Research day-one update | 49,188 / 1,714 | 0.06720 → 0.06383 | 5.01% (2.33–7.01%) | 83.2% → 80.1% |
+| Default draft | 27,743 / 1,509 | 0.24986 → 0.24463 | 2.10% (1.70–2.50%) | 79.1% → 79.7% |
+| Noncommercial research draft | 27,743 / 1,509 | 0.24555 → 0.24113 | 1.80% (1.44–2.17%) | 80.2% → 80.5% |
+| Default day-one update | 27,600 / 1,476 | 0.06065 → 0.05974 | 1.49% (1.08–1.95%) | 82.5% → 82.3% |
+| Noncommercial research update | 27,600 / 1,476 | 0.05588 → 0.05588 | Unchanged | 80.6% → 80.6% |
 
-The recent ten-post median scored 0.28830 for drafts. Applying the median of ten past growth rates scored 0.07524 for updates. Calendar observations do not verify exact hours. Ranges were too narrow with only five earlier updates visible. Treat precise probabilities cautiously, particularly for sparse histories. Goal calibration varied by event and account size. The results apply to the unflagged TikTok sample. We cannot infer paid or cross-platform performance, or validate the effect of a specific edit.
+The ten-post median scored 0.25883. The three closest lengths among those ten scored 0.28410. The default picked the higher-view post in 54.17% of 36,183 same-day comparisons, up from 53.11% with half credit for ties. Evidence for ranking alternative edits would require a separate study.
 
-[Study, uncertainty and reproduction](benchmarks/cycle/README.md) · [Full results](benchmarks/cycle/final.json) · [Earlier studies](benchmarks/README.md)
+The default's average predicted chance of doubling the baseline was 16.45% against 14.71% observed. The average gap across probability bins increased even though the overall probability loss improved. Use ranges and treat odds cautiously. Most of the gain comes from dated recent readings. The study covers unflagged TikTok videos up to 60 seconds with calendar-day snapshots. Undisclosed promotion is possible. Exact-hour, paid and other platform forecasts need separate evidence.
+
+[Study, uncertainty and reproduction](benchmarks/investigation/README.md) · [Full results](benchmarks/investigation/reserved.json) · [Earlier studies](benchmarks/README.md)
 
 ### Does it beat Higgsfield?
 
@@ -189,7 +194,7 @@ python skills/virality-forecaster/scripts/vforecast.py selftest   # quick statis
 
 Skill test cases for `claude plugin eval` are in `skills/virality-forecaster/evals/`.
 
-After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.5.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
+After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.6.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
 
 ```
 .claude-plugin/          plugin and marketplace manifests (Claude Code)

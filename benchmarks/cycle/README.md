@@ -1,5 +1,7 @@
 # TikTok forecast evaluation for 0.5.0
 
+This page records the historical 0.5.0 study. Use [the pinned checkout](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/commit/b58317ea840a425c91a112cf2946fdf5512358c5) for its original file lock. The [0.6.0 study](../investigation/README.md) explains how to replay it alongside the new results. The window below has already been used.
+
 ## What improved
 
 For the seven-day total, the account-only draft forecast lowered mean absolute log error by **1.97%** against 0.4.0. The optional noncommercial research model reduced it by **4.12%** for drafts and **5.01%** for updates with day-one engagement. With only day-one views available, the reduction was **3.93%**. The forecast for a draft holds the creative judgment neutral. There is no measured lift from changing an opening, editing a clip or choosing an audio track.

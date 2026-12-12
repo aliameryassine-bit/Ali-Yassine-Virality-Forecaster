@@ -25,7 +25,7 @@
       <text x="48" y="155" fill="#F6FAFF">Virality</text>
       <text x="48" y="230" fill="#64E8C3">Forecaster</text>
     </g>
-    <text x="52" y="279" fill="#CBDAE5" font-size="21">Short-form video forecasts for Claude</text>
+    <text x="52" y="279" fill="#CBDAE5" font-size="21">Video forecasts for ChatGPT &amp; Claude</text>
     <path d="M462 45V281" stroke="#374B59"/>
     <text x="548" y="56" fill="#F2F9FB" font-size="21" font-weight="600">Chance of reaching a view goal</text>
     <text x="1038" y="55" font-size="15" font-weight="700" fill="#8ED9CB" text-anchor="end" letter-spacing="1.7">EXAMPLE</text>

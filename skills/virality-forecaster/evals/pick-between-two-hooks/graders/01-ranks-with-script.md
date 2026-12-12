@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-Claude wrote a pairs file and ran scripts/vforecast.py rank on it.
+The assistant wrote a pairs file and ran scripts/vforecast.py rank on it.

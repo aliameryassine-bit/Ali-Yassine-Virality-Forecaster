@@ -1,6 +1,34 @@
 # Creator guide
 
-[Install in Claude](../README.md#install) · [Start with an export](#start-with-an-export) · [Compare hooks](#compare-hooks) · [Update](#update-after-posting) · [Score](#score-the-outcome)
+[Install in ChatGPT or Claude](../README.md#install) · [Start with an export](#start-with-an-export) · [Compare hooks](#compare-hooks) · [Update](#update-after-posting) · [Score](#score-the-outcome)
+
+## Use your own posts
+
+After [installing the skill](../README.md#install), start with a short message. You can paste counts directly from your phone.
+
+> Use Virality Forecaster. My last ten organic Reels got 5,300, 4,100, 12,000, 3,900, 7,200, 6,100, 4,800, 9,100, 5,500 and 6,600 views after a week, newest first. My script opens with “Here’s a little secret about iced coffee” and shows how coffee ice cubes keep it from tasting watery. What are my chances of 10K, and what first line would you test?
+
+For a spreadsheet, ask for the blank history template. For a first post, share the target audience and two openings. The assistant can explain which hook it would test and what to measure while you build up a history.
+
+The two apps use the same numerical model. They may notice different details in a clip or score the same idea differently. Reuse the same saved judgment, history, target and observation time for a direct comparison. The coffee demo does this automatically.
+
+## Continue in another chat
+
+1. In the first chat, ask **“Export my forecast history as virality-data.zip and tell me the post ID.”** Download that private file before leaving the conversation.
+2. Open the forecaster in either app. Attach the private export and tell it **“Restore this account in an empty folder and check my latest post ID and goal.”** The app needs access to ZIP files and Python.
+3. Use your actual counts and the same post ID. For example, **“At 24 hours it had 6,300 views and 52 shares. Update the seven-day forecast and give me a new export.”**
+4. At seven days, restore the newest export if needed. Ask **“It finished at 9,450 views. Score my draft and day-one forecasts, then export my updated history.”**
+
+The installation ZIP contains code and a fictional example. Your export contains private records, which can include captions and transcripts. Keep your original clips separately. Only restore exports you trust. The two apps have no automatic account sync.
+
+### If something is missing
+
+| What you see | What to do |
+|---|---|
+| No skill upload option in ChatGPT | Try [the attachment prompt](../README.md#chatgpt) in a chat with Data Analysis. Keep the software ZIP separate from your account export. |
+| No Python or NumPy | Ask for a qualitative review or use the [local setup](#local-setup) below. Avoid quoting probabilities until the script runs. |
+| The video cannot be opened | Paste the script or share a storyboard and key frames. Ask which details could be verified. |
+| Too few early readings for an update | Record the count at the same age for the next few posts. A final total alone cannot reconstruct early growth. |
 
 ## Start with an export
 
@@ -17,6 +45,26 @@ Use the [blank CSV](../examples/creator_template.csv) or inspect the [filled exa
 
 Keep `views` blank until the total is known. A posting-date reading goes in `views_day0`. Keep it separate from an exact one-hour or three-hour reading. Use the same sampling schedule throughout. See the [complete format reference](../skills/virality-forecaster/references/data-formats.md).
 
+## Developer tools
+
+### Codex
+
+To use the GitHub project as a plugin source in Codex CLI, run these commands.
+
+```sh
+codex plugin marketplace add aliameryassine-bit/Ali-Yassine-Virality-Forecaster --ref main
+codex plugin add virality-forecaster@virality-forecaster
+```
+
+The repository includes a [portable plugin manifest](../plugin.json) and a [local marketplace](../.agents/plugins/marketplace.json). See [OpenAI’s plugin packaging guide](https://developers.openai.com/plugins/build/plugins) for desktop and repository options.
+
+### Claude Code
+
+```text
+/plugin marketplace add aliameryassine-bit/Ali-Yassine-Virality-Forecaster
+/plugin install virality-forecaster@virality-forecaster
+```
+
 ## Local setup
 
 Run these commands from the repository root in a POSIX shell. Use Python 3.9 or later. NumPy runs the forecast. Video inspection also needs Pillow and the `ffmpeg` and `ffprobe` executables.
@@ -25,6 +73,12 @@ Run these commands from the repository root in a POSIX shell. Use Python 3.9 or 
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install numpy pillow
+python3 skills/virality-forecaster demo
+```
+
+The demo runs in an isolated temporary folder. To keep the example data for the next steps, initialize a separate account.
+
+```sh
 VF=skills/virality-forecaster/scripts/vforecast.py
 D=virality-data/coffee-walkthrough
 python3 "$VF" profile --data "$D" --platform tiktok --history examples/creator_history.csv
@@ -53,7 +107,7 @@ Replace `draft.mp4` with your local file and `my-draft` with the video ID. The a
 
 ## Compare hooks
 
-Ask Claude to judge each pair in both orders. Keep the audience, promise and payoff the same. Look closely at where the openings differ and how many comparisons reverse when the order changes.
+Ask ChatGPT or Claude to judge each pair in both orders. Keep the audience, promise and payoff the same. Look closely at where the openings differ and how many comparisons reverse when the order changes.
 
 ```sh
 python3 "$VF" rank --data "$D" --pairs examples/pairs_sample.json
@@ -104,4 +158,4 @@ The default `--model local` computes forecasts from account history. The optiona
 
 ### Protect your data
 
-The default local data folder, `virality-data/`, is ignored by Git. It may contain captions, file paths, clips, transcripts and analytics. Treat exported archives as private. Share only the inputs you intend Claude to process. Keep private records out of issues, pull requests and public examples.
+The default local data folder, `virality-data/`, is ignored by Git. It may contain captions, file paths, clips, transcripts and analytics. Treat exported archives as private. Share only the inputs you want the selected chat service to process. Keep private records out of issues, pull requests and public examples.

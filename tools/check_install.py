@@ -1,4 +1,4 @@
-"""Smoke-test an isolated extraction of the download using fictional input only."""
+"""Smoke-test isolated ChatGPT and Claude downloads using fictional input only."""
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -7,17 +7,18 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from build_skill import DOWNLOAD, ROOT, payload, verify
+from build_skill import DOWNLOADS, payload, verify
 
 
-def check(work):
-    verify(DOWNLOAD, payload())
-    with zipfile.ZipFile(DOWNLOAD) as archive:
+def check(work, host):
+    download = DOWNLOADS[host]
+    verify(download, payload(host))
+    with zipfile.ZipFile(download) as archive:
         assert archive.testzip() is None
         archive.extractall(work)
     code = work / "virality-forecaster" / "scripts"
     data = work / "account"
-    examples = ROOT / "examples"
+    examples = work / "virality-forecaster" / "assets"
 
     def run(command, *args):
         return subprocess.run(
@@ -91,9 +92,10 @@ def check(work):
         assert "final views (80% range)" in update, update
         assert ("Account growth from" in update) == (name == "local"), update
         assert ("noncommercial research model U9" in update) == name.startswith("research"), update
-        print(name, "passed profile, draft, update and both replays")
+        print(host, name, "passed profile, draft, update and both replays")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as work:
-        check(Path(work))
+    for host in DOWNLOADS:
+        with tempfile.TemporaryDirectory() as work:
+            check(Path(work), host)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Virality Forecaster"
+  short_description: "Forecast short video views and compare hooks"
+  default_prompt: "Use $virality-forecaster to run the coffee demo and explain how to try it with my own posts."

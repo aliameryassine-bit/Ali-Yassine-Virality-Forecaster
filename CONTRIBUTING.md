@@ -19,7 +19,7 @@ The tests use synthetic examples to check software behavior. Forecast accuracy n
 
 ## Changing the skill
 
-Keep the command-line forecast independent of research-only packages. If you change a bundled file, rebuild the download and verify that the extracted package works.
+Keep the command-line forecast independent of research-only packages. If you change a bundled file, rebuild both downloads and verify them from isolated folders.
 
 ```sh
 python3 tools/build_skill.py
@@ -27,7 +27,9 @@ python3 tools/build_skill.py --check
 python3 tools/check_install.py
 ```
 
-The installation check exercises the default model with the optional research parameters removed. It restores them for independent research-mode checks. Keep the skill name, plugin metadata and install instructions consistent. Commit the verified archive with its sources.
+The ChatGPT ZIP includes `agents/openai.yaml`. All other files are identical across downloads. The builder copies the fictional inputs and blank CSV from `examples/` into each package. Keep its file list explicit.
+
+The installation check exercises the default model with the optional research parameters removed. It restores them for independent research-mode checks. Keep the skill name, plugin metadata and install instructions consistent. Run `python3 tests/test_chat.py` to test both transfer directions and the notebook launcher. Commit both verified archives with their sources.
 
 ## Proposing a forecast change
 

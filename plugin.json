@@ -1,0 +1,29 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "virality-forecaster",
+  "description": "Estimate view ranges and goal probabilities for short videos, update forecasts from early engagement, and score results against the creator’s history.",
+  "version": "0.6.0",
+  "author": {
+    "name": "Ali Yassine"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster",
+  "repository": "https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Virality Forecaster",
+        "shortDescription": "Forecast short video views",
+        "longDescription": "Estimate view ranges and goal probabilities for short videos, update forecasts from early engagement, and score results against the creator’s history.",
+        "developerName": "Ali Yassine",
+        "category": "Productivity",
+        "websiteURL": "https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster",
+        "defaultPrompt": [
+          "Run the fictional coffee demo and explain the view range.",
+          "Estimate how likely my draft is to reach 10,000 views in a week.",
+          "Update my forecast with the first day of results."
+        ]
+      }
+    }
+  }
+}

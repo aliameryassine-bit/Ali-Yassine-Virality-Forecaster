@@ -9,6 +9,8 @@ virality-data/
 # build and eval output
 dist/
 *.zip
+!downloads/ali-yassine-virality-forecaster-chatgpt-skill.zip
+!downloads/ali-yassine-virality-forecaster-claude-skill.zip
 skills/virality-forecaster/evals/results/
 
 # Local tooling and documentation builds

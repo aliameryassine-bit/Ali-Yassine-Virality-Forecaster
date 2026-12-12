@@ -25,5 +25,7 @@ jobs:
         run: python tests/run_tests.py
       - name: Regression tests
         run: python -m unittest discover -s tests -v
-      - name: Verify the Claude download
-        run: python tools/build_skill.py --check
+      - name: Verify ChatGPT and Claude downloads
+        run: |
+          python tools/build_skill.py --check
+          python tools/check_install.py

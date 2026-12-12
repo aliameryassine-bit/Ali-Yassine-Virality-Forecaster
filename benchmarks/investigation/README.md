@@ -105,7 +105,7 @@ The [ledger](rounds.md) contains controls, repeated checks and incremental compa
 
 ## Reproduction and checkpoint
 
-[Reference study](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/b58317ea840a425c91a112cf2946fdf5512358c5/benchmarks/cycle) · [Predeclared rules](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/blob/610a749044178e246a13860fa103567b7f286bc1/benchmarks/investigation/protocol.md) · [Frozen study snapshot](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/5635db4ac106062fec08093c6b21eefdd26aae39/benchmarks/investigation) · [Claude ZIP](https://raw.githubusercontent.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/main/downloads/ali-yassine-virality-forecaster-claude-skill.zip)
+[Reference study](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/b58317ea840a425c91a112cf2946fdf5512358c5/benchmarks/cycle) · [Predeclared rules](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/blob/610a749044178e246a13860fa103567b7f286bc1/benchmarks/investigation/protocol.md) · [Frozen study snapshot](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/5635db4ac106062fec08093c6b21eefdd26aae39/benchmarks/investigation) · [ChatGPT ZIP](https://raw.githubusercontent.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/main/downloads/ali-yassine-virality-forecaster-chatgpt-skill.zip) · [Claude ZIP](https://raw.githubusercontent.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/main/downloads/ali-yassine-virality-forecaster-claude-skill.zip)
 
 The [study lock](lock.json) records the inputs frozen before evaluation. The [package manifest](packaged-files.json) separately checks the distributed code, display labels, documentation used by the benchmark and the original lock. To verify the untouched scientific record, run the hash check in the frozen worktree below. Replaying a known sample checks reproducibility only.
 
@@ -139,7 +139,7 @@ python3 benchmarks/investigation/overlap.py "$DATA"
 
 The reference JSON SHA-256 is `999704c9c976058a41b4e3a2422db0a68fd9dfe08a34fb453b047bcc0aeeb771`. The two rolling baseline prediction files had SHA-256 `c5f63869aeee951f6ad68df8071e208d71b2a253988f179f049d78ad0f3495a9` (D9) and `38124e9b56ae1f59c71b4bf7c078970d8a836a59c01f663ff9efefd22af4ead5` (U9). The study found agreement to absolute tolerance 1e-11 between the installed calculations and the public development reconstruction on 927 drafts and 852 fitted updates across 25 creators.
 
-For the software checks, use the normal runtime with NumPy, Pillow and FFmpeg. We ran 56 unit tests, 41 end-to-end checks, the self-test and an installation smoke test on Python 3.9.25 and 3.12.16. The smoke test extracts the 12-file ZIP to a temporary directory, removes the research parameters while checking the local forecasts, then restores them and exercises research forecasts. It checks pending histories, draft forecasts, snapshots, updates and both replays. Synthetic fixtures check software behavior only. The Claude upload UI was not part of this test.
+For the software checks, use Python 3.9 or 3.12 with NumPy, Pillow and FFmpeg. The installation tests extract both downloads, remove the research parameters while checking the local forecasts, then restore them and exercise research forecasts. They cover pending histories, draft forecasts, snapshots, updates and both replays. The transfer test starts a forecast in each package and restores it in the other for updating and scoring. Synthetic fixtures check software behavior only. These tests run the packaged code independently of the hosted chat interfaces.
 
 ```sh
 unset PYTHONPATH
@@ -148,10 +148,13 @@ python3 tests/run_tests.py
 python3 skills/virality-forecaster/scripts/vforecast.py selftest
 python3 tools/build_skill.py --check
 python3 tools/check_install.py
-sha256sum downloads/ali-yassine-virality-forecaster-claude-skill.zip
+sha256sum downloads/*-skill.zip
 ```
 
-The packaged SHA-256 is `93abc43c86487982392498778cb4d16570693431954edfcfee60705a57a50623`.
+| Download | SHA-256 |
+|---|---|
+| ChatGPT | `dcb595e58d9dfc0b6e052de1906dc81a4d1136042cdb6b2f0e39350e4fde2f69` |
+| Claude | `b9f69881165a419f84233f53d6cb386a041eefdd1e26644787d8216f151930d0` |
 
 ## Where to resume
 

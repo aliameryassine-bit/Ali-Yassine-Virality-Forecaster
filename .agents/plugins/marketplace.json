@@ -1,0 +1,20 @@
+{
+  "name": "virality-forecaster",
+  "interface": {
+    "displayName": "Ali Yassine"
+  },
+  "plugins": [
+    {
+      "name": "virality-forecaster",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

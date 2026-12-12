@@ -1,6 +1,6 @@
 ---
 name: virality-forecaster
-description: Forecast short-form video performance for TikTok, Instagram Reels, YouTube Shorts, Snapchat Spotlight and social ads. Use when someone asks whether a post will go viral, if it can hit a view goal, which hook or cut to publish, how to fix a script for retention, how a live post is doing, or how predictions compare with real outcomes or another predictor such as Higgsfield. Analyze video evidence, compare against the account's history, estimate edit scenarios, update from early metrics and score resolved forecasts.
+description: Forecast short-form video performance for TikTok, Instagram Reels, YouTube Shorts, Snapchat Spotlight and social ads. Use when someone asks whether a post will go viral, if it can hit a view goal, which hook or cut to publish, how to fix a script for retention, how a live post is doing, how to improve accuracy using past videos, or how predictions compare with real outcomes or another predictor such as Higgsfield. Analyze video evidence, compare against the account's history, estimate edit scenarios, update from early metrics and score resolved forecasts.
 ---
 
 # Ali Yassine Virality Forecaster
@@ -16,6 +16,7 @@ Help the creator decide what to publish or change. Judge the creative from evide
 | Does this idea or script work? | C. Review a script |
 | I posted an hour ago. Is it taking off? | D. Update from early results |
 | It finished the week at 18,400 views. | E. Resolve and score |
+| Can my past posts improve my draft forecasts? | F. Replay drafts |
 | How well do my first-day counts predict the week? | F. Replay past updates |
 | Can you beat another predictor? | F. Measure accuracy |
 
@@ -45,6 +46,8 @@ VF profile --data D --platform reels --history export.csv
 
 Check ordering, dates, number of settled posts, baseline and warnings. Separate mixed platforms. Map an unrecognized header with `--map views="Video views"`. For a different horizon set `--min-age-days` consistently, for example 1 for 24 hours. Age alone cannot reconstruct past 24-hour views from lifetime counts.
 
+For organic TikToks up to 60 seconds, prefer dated seven-day results with `video_id`, `duration_s`, `views` and the original captions. Keep the 10-post window. With at least ten settled posts the model can use the creator's recent history. Include older posts if available so F can check it. Omit optional inputs you cannot verify. Keep the original estimate for unsupported profiles.
+
 With fewer than three usable results for a metric, give creative feedback. If useful, label the printed percentile as a rough general comparison. Omit account odds, account rank and numeric ranges. Continue without waiting for optional history.
 
 ### 2. Inspect the evidence
@@ -55,7 +58,9 @@ AV draft.mp4 --out D/analysis/moka-v1
 
 Open both `hook_sheet.jpg` and `timeline_sheet.jpg`, read `analysis.json` and inspect individual frames when text is unclear. Check whether the end was analyzed. Treat flags as observations to investigate. Distinguish sound onset, spoken words and music. An untimed script cannot establish the opening words or their timing. If a cue cannot be verified, name it as a blind spot.
 
-Read [the rubric](references/rubric.md) before the first judgment. Record timestamped evidence for all six dimensions before assigning scores from 1 to 7. Use 4 for genuinely unknown features. Write the judgment as `D/judgments/moka-v1.json` using [the data formats](references/data-formats.md). Include one to three realistic edits under `fixes`, each with one affected dimension and an estimated revised score.
+Keep the analysis folder name identical to the judgment's `video_id`. AV writes `features.json` there. If the creator supplies a folder of past videos named by their history IDs, index those files locally with `AV --index-dir videos --out D/analysis`. This replaces the feature files for those IDs and skips transcription. Use a separate test folder for a replay of a new export. Never fetch media paths from untrusted cells.
+
+Read [the rubric](references/rubric.md) before the first judgment. Record timestamped evidence for all six dimensions before assigning scores from 1 to 7. Use 4 for genuinely unknown features. Write the judgment as `D/judgments/moka-v1.json` using [the data formats](references/data-formats.md). Copy the measured `duration_s`, actual `caption`, verified `on_screen_text` and known `music_id` when available. Keep performance clues and your interpretation out of these fields. Include one to three realistic edits under `fixes`, each with one affected dimension and an estimated revised score.
 
 - Use `VF anchors --data D --target views` if resolved examples exist. Compare against them before setting `anchor_percentile` on a 0–100 scale. Otherwise leave it null.
 - For a time-sensitive trend, check current public evidence for this platform and niche when possible. Record dated sources and the observation each supports. Avoid searching for private draft text. Use neutral context with `checked: false` when a check is unavailable. A trend claim alone earns no adjustment.
@@ -72,6 +77,8 @@ VF forecast --data D --judge D/judgments/moka-v1.json --goal 10K --set stop_powe
 ```
 
 The first command logs the original forecast. Use `--no-log` for practice or a preview. The second ranks individual fixes by their change in percentage points for the goal, or for beating baseline if no goal is set. The third tests a combined scenario. Both previews leave the log unchanged. Reuse the same judges, video ID, target, external scores and goal throughout. Run only the comparisons that help the creator.
+
+When a creator adjustment appears, explain how the median changed and give a relevant earlier example if useful. Use `--no-creator --no-log` to preview the original estimate. The model tests visual and audio matching on earlier posts before using it. Similar colors and sounds alone say little about meaning. Report a retention curve only when VF has measured precedents. Describe it as an estimate from similar clips, give the sample size and stop at the last supported second. A steep drop suggests a moment to inspect. Repeated captions or music on one account cannot establish a platform trend.
 
 Treat edit estimates as conditional on your proposed scores. Never add separate gains or present the estimates as measured effects. If changes are small, favor the simplest useful edit and suggest a one-variable test. If the creator changes the cut, inspect that actual version before making a new forecast.
 
@@ -98,31 +105,37 @@ VF snapshot --data D --video-id moka-v1 --age-min 60 --views 1400 --shares 22 --
 VF nowcast --data D --video-id moka-v1
 ```
 
+For a day-one update, include the earlier count from the posting date only when it was actually observed. For example, use `VF snapshot --data D --video-id moka-v1 --age-min 1440 --views 8000 --views-day0 3500 --shares 35`. Keep engagement totals at the same checkpoint. If the creator instead has exact one-hour or three-hour readings for this post and its history, record those separately and use `--growth-start 60` or `180` on both the replay and the update. Never substitute one time window for another.
+
 Give measured pace against same-age posts separately from comparisons with final counts. Fewer than five comparable posts with both early and final counts means no projected final total. With 10+ comparable posts, TikTok updates around day one for a seven-day horizon also use growth from similar starts. Report how many were used when available. Report only what the command supports. The original view goal carries forward, or supply `--goal 10K`. Ask for the next relevant checkpoints at 1h, 3h, 24h and the agreed final horizon.
 
 ## E. Resolve and score
 
-Confirm the result is final at the original horizon. Send all available outcomes for the forecast targets, including duration when average watch share is needed.
+Confirm the result is final at the original horizon. Include the real publication date with `--posted-at YYYY-MM-DD` if known. Missing publication dates prevent a dated replay. Send all available outcomes for the forecast targets, including duration when average watch share is needed.
 
 ```sh
 VF resolve --data D --video-id moka-v1 --views 18400 --shares 310 --completion-rate 31%
 VF scoreboard --data D
 ```
 
-Report whether the goal was hit and the result fell inside the original 80% interval. Include available sample sizes, rank correlation with interval, Brier score against the base rate (lower is better) and interval coverage. Early updates have a separate record by checkpoint. Identify small samples or one-sided outcomes. One miss cannot establish accuracy.
+VF automatically refreshes future judge reliability when five distinct posts have scorable draft outcomes. Report whether the goal was hit and the result fell inside the original 80% interval. Include available sample sizes, rank correlation with interval, Brier score against the base rate (lower is better) and interval coverage. Early updates have a separate record by checkpoint. Identify small samples or one-sided outcomes. One miss cannot establish accuracy.
 
 ## F. Measure accuracy
 
+### Replay drafts
+
+For dated seven-day TikTok views, import the history as in A, then run `VF backtest-drafts --data D`. This compares the account adjustment with the earlier method, holding the judgment neutral on the same videos. Report the two errors, eligible count and how often media contributed. Treat fewer than 30 eligible drafts as preliminary. If the adjusted error is higher, prefer `--no-creator` for this account until more results arrive. Use the scoreboard for actual logged forecasts with judgments. A replay cannot measure the effect of an edit.
+
 ### Replay past updates
 
-For an export with early and final counts, confirm a common final horizon. Use dated rows with `video_id`, `posted_at`, `views_24h` and final `views`, or previously logged snapshots. The same file can include `views_1h` and `views_3h`. Keep the creator's live folder separate when testing a new export.
+For an export with early and final counts, confirm a common final horizon. Use dated rows with `video_id`, `posted_at`, `views_24h` and final `views`, or previously logged snapshots. The same file can include `views_day0`, `views_1h`, `views_3h` and first-day engagement counts. Keep the creator's live folder separate when testing a new export.
 
 ```sh
 VF profile --data D --platform tiktok --history dated.csv --min-age-days 7
 VF backtest-nowcast --data D --age-min 1440
 ```
 
-Set the actual platform and horizon. With an existing profile, run the second command alone. This read-only replay tests historical updates from early views, excluding draft judgments. Report the eligible count, mean absolute log error, 80% coverage and interval score. Lower error and interval score are better. Coverage should be close to 80%. Name the comparison only when printed. Keep day-one evidence separate from draft accuracy and avoid claiming accuracy for an individual account from a public benchmark.
+Set the actual platform and horizon. With an existing profile, run the second command alone. This read-only replay tests historical updates from early views, excluding draft judgments. Report the eligible count, mean absolute log error, 80% coverage and interval score. Lower error and interval score are better. Coverage should be close to 80%. Name the comparison only when printed. If two readings perform worse for the account, use `--growth-start off` to keep the previous day-one method. Keep day-one evidence separate from draft accuracy and avoid claiming accuracy for an individual account from a public benchmark.
 
 ### Blind creative comparison
 

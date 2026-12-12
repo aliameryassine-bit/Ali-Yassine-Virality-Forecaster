@@ -18,6 +18,7 @@ Subcommands
   nowcast            update the forecast from early metrics
   resolve            record a final outcome
   scoreboard         score past forecasts against outcomes and recalibrate
+  backtest-drafts    replay historical draft adjustments with a neutral judge
   backtest-nowcast   replay early updates in time order against known finals
   backtest-prepare   build a blind queue from history videos
   backtest-score     score blind judgments against real outcomes (+ head-to-head, stacking)
@@ -42,12 +43,14 @@ import sys
 import zipfile
 from pathlib import Path
 
+import creator_model as creator
+
 try:
     import numpy as np
 except ImportError:                                    # pragma: no cover
     sys.exit("vforecast needs numpy:  pip install numpy")
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 ND = statistics.NormalDist()
 
 # ----------------------------------------------------------------------------- configuration
@@ -87,6 +90,8 @@ TARGETS = {
 }
 SIGMA_FLOOR = {"count": (0.15, 0.25), "ratio": (0.15, 0.25), "rate01": (0.25, 0.40)}   # (n>=15, thinner history)
 CHECKPOINTS = {"views_1h": 60, "views_3h": 180, "views_24h": 1440}
+EARLY_COUNTS = {"views_day0": "views_day0", "likes_24h": "likes", "shares_24h": "shares",
+                "comments_24h": "comments", "saves_24h": "saves"}
 CANON = ["video_id", "posted_at", "platform", "duration_s", "views", "likes", "comments", "shares", "saves",
          "avg_watch_s", "completion_rate", "hook_rate", "caption", "video_path", "source"]
 ALIASES = {
@@ -106,8 +111,12 @@ ALIASES = {
     "hook_rate": ["hook_rate", "hook rate", "3s view rate", "3-second view rate", "stayed to watch",
                   "viewed vs swiped away", "thumbstop rate", "thumb-stop rate"],
     "caption": ["caption", "title", "description", "video title", "post caption"],
+    "retention_pct": ["retention_pct"],
+    "on_screen_text": ["on_screen_text", "sticker_text"],
+    "transcript": ["transcript"],
+    "music_id": ["music_id", "sound_id"],
     "video_path": ["video_path", "file", "path", "video file", "filename"],
-    **{key: [key] for key in CHECKPOINTS},
+    **{key: [key] for key in (*CHECKPOINTS, *EARLY_COUNTS)},
 }
 DATE_FORMATS = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y %H:%M", "%d/%m/%Y",
                 "%m/%d/%Y %H:%M", "%m/%d/%Y", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%b %d, %Y", "%d %b %Y", "%B %d, %Y"]
@@ -549,9 +558,41 @@ def check_id(vid):
     return vid
 
 
+def parse_retention(row):
+    raw = row.get("retention_pct")
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        values = json.loads(raw)
+    except (ValueError, TypeError):
+        values = None
+    if (not isinstance(values, list) or not 2 <= len(values) <= 61
+            or any(type(v) not in (int, float) or not 0 <= v <= 100 for v in values)):
+        sys.exit(f"{row.get('video_id')}: retention_pct must be a JSON list of 2 to 61 percentages from 0 to 100.")
+    return values
+
+
+def live_entries(predictions, target):
+    latest = {}
+    for p in predictions:
+        if (p.get("kind_of_forecast") == "prepost" and p.get("target") == target and p.get("resolved")
+                and "rp" in p.get("actual", {})):
+            latest[p["video_id"]] = p
+    return list(latest.values())
+
+
+def set_live(calibration, target, n, rho):
+    if math.isfinite(rho):
+        calibration.setdefault("targets", {}).setdefault(target, {})["live"] = {
+            "r": round(rho, 4), "n": n, "updated_at": now_iso()}
+    else:
+        calibration.get("targets", {}).get(target, {}).pop("live", None)
+
+
 def check_metrics(row):
+    parse_retention(row)
     for key in ("views", "likes", "comments", "shares", "saves", "completion_rate", "hook_rate",
-                "avg_watch_s", "duration_s", *CHECKPOINTS):
+                "avg_watch_s", "duration_s", *CHECKPOINTS, *EARLY_COUNTS):
         raw = row.get(key)
         if raw is None or str(raw).strip().lower() in ("", "-", "n/a", "na", "none", "null", "nan"):
             continue
@@ -682,6 +723,8 @@ def write_card(data, video_id, judge, subscores, blind=None, outcome=None):
             "flags": judge.get("flags") or [], "context": judge.get("context"),
             "blind": old.get("blind") if blind is None else blind,
             "outcome": outcome if outcome is not None else old.get("outcome", {})}
+    card["creative"] = {k: judge.get(k) for k in ("duration_s", "caption", "on_screen_text", "music_id", "transcript")
+                        if judge.get(k) is not None}
     write_json(path, card)
     return path
 
@@ -868,10 +911,10 @@ def event_label(key):
     return f"reaches {key[1:]}x the baseline or more"
 
 
-def make_forecast(z, r, marg, base_latent, kind, multiples=(2, 3, 10), goal=None):
+def make_forecast(z, r, marg, base_latent, kind, multiples=(2, 3, 10), goal=None, location=0.0):
     """Gaussian-copula forecast: the signal moves the outcome only as far as its reliability allows."""
     r = clip(r, 0.0, 0.95)
-    mu, sd = r * z, math.sqrt(1 - r * r)
+    mu, sd = r * z + location, math.sqrt(1 - r * r)
 
     def exceed(z_threshold):
         return 1 - phi((z_threshold - mu) / sd), 1 - phi(z_threshold)
@@ -1173,8 +1216,129 @@ def stacked_signal(stack, raw_z, externals):
     return float(np.dot(stack["coef"], comps))
 
 
+def draft_features(data, vid, values):
+    """Match only known paths under this account. Never follow an analysis path from a CSV."""
+    media = read_json(data / "analysis" / check_id(vid) / "features.json", {}) or {}
+    if not isinstance(media, dict) or (media and media.get("schema") != 1):
+        sys.exit(f"{vid}: regenerate features.json with analyze_video.py.")
+    seconds = parse_duration(values.get("duration_s") or media.get("duration_s"))
+    try:
+        return creator.describe(seconds, values.get("caption"), values.get("on_screen_text"),
+                                values.get("music_id"), values.get("transcript") or media.get("transcript"), media)
+    except ValueError as exc:
+        sys.exit(f"{vid}: {exc}")
+
+
+def draft_history(data, profile):
+    """A chronological, single-platform series of (posted, id, features, log views)."""
+    if (platform_key(profile.get("platform") or "") != "tiktok" or profile.get("window") != 10
+            or profile.get("min_age_days") != 7 or not (data / "history.csv").exists()):
+        return []
+    rows = read_csv(data / "history.csv")[0]
+    validate_history(rows, profile["platform"])
+    settled = mature_rows(rows, 7)
+    if len(settled) != profile["n_posts"]:
+        return []
+    series = []
+    for row in settled:
+        views = get_target(row, "views")
+        if views is None:
+            continue
+        posted, vid = parse_posted(row.get("posted_at")), row["video_id"]
+        if not posted:
+            return []
+        series.append((posted, vid, draft_features(data, vid, row), to_latent(views, "count")))
+    return series  # validate_history sorted the rows and preserved file order on tied dates.
+
+
+def select_draft(history, draft, losses):
+    """Keep local evidence out of a forecast until its day-seven outcome is available."""
+    basic = creator.estimate(history, draft)
+    if basic is None:
+        return None
+    extended = creator.estimate(history, draft, media=True)
+    paired = [row for row in losses if row is not None][-30:]
+    media = [row for row in paired if row[2] is not None]
+
+    def error(index, batch):
+        return sum(row[index] for row in batch)
+
+    used = "similar"
+    if len(paired) >= 30 and error(1, paired) >= error(0, paired):
+        used = "baseline"
+    if extended and len(media) >= 15 and error(2, media) < min(error(0, media), error(1, media)):
+        used = "multimedia"
+    chosen = extended if used == "multimedia" else basic
+    return {"method": used, "shift": chosen["shift"] if used != "baseline" else 0.0,
+            "similar_shift": basic["shift"], "media_shift": extended["shift"] if extended else None,
+            "history_only": basic["history_only"], "n": basic["n"], "n_replayed": len(paired),
+            "n_media_replayed": len(media), "matches": chosen["matches"],
+            "media_matches": extended["matches"] if extended else []}
+
+
+def replay_drafts(series):
+    """Match the live profile on each settled prefix. Hold the rubric neutral for both forecasts."""
+    levels = [v for _, _, _, v in series]
+    residuals = rolling_rp(levels, 10)[1]
+    losses, past, end = [None] * len(series), [], 0
+    for i, (date, vid, features, actual) in enumerate(series):
+        while end < i and series[end][0] + dt.timedelta(days=7) < date:
+            past.append(series[end][1:])
+            end += 1
+        decision = select_draft(past, features, losses[:end])
+        if decision is None:
+            continue
+        base = statistics.median(levels[end-10:end])
+        marg = Marginal([round(v, 5) for v in residuals[2:end]], "count")
+        target = actual - base
+        losses[i] = tuple(abs(target - marg.q(s)) if s is not None else None
+                          for s in (0, decision["similar_shift"], decision["media_shift"]))
+        yield i, end, decision, marg, target, losses[i]
+
+
+def draft_adjustment(data, profile, vid, judge, disabled):
+    if disabled or judge.get("input", "video") != "video":
+        return None
+    series = draft_history(data, profile)
+    if not series or any(item[1] == vid for item in series):
+        return None
+    draft = draft_features(data, vid, judge)
+    if not draft.duration:
+        return None
+    losses = [case[-1] for case in replay_drafts(series)]
+    past = [s[1:] for s in series[-creator.HISTORY:]]
+    result = select_draft(past, draft, losses)
+    if result:
+        result["topic_activity"] = creator.topic_activity(past, draft)
+        curves = {r["video_id"]: v for r in read_csv(data / "history.csv")[0] if (v := parse_retention(r))}
+        if curves:
+            weights = creator.estimate(past, draft, result["method"] == "multimedia")["weights"]
+            result["retention"] = creator.retention_curve(past, draft, weights, curves)
+    return result
+
+
+def cmd_backtest_drafts(args):
+    data = data_dir(args, create=False)
+    history = draft_history(data, read_json(data / "profile.json") or {})
+    cases = list(replay_drafts(history))
+    if not cases:
+        sys.exit("No eligible drafts. Rebuild a dated TikTok profile with seven-day views, durations up to "
+                 "60 seconds and a 10-post baseline. Each draft needs 10 settled predecessors.")
+    print(f"DRAFT REPLAY  {len(cases)} eligible videos. Both sides use a neutral judgment.")
+    result = []
+    for i, end, decision, marg, target, _ in cases:
+        result.append((decision["method"], abs(target - marg.q(0)), abs(target - marg.q(decision["shift"]))))
+    for group in ("similar", "multimedia", "baseline"):
+        print(f"  {group}: {sum(r[0] == group for r in result)}")
+    old, new = (statistics.mean(r[k] for r in result) for k in (1, 2))
+    print(f"  Mean absolute log10 error: current {new:.5f}, 0.3.0 {old:.5f}. Lower is better.")
+    print("  Compare these models on the same posts. This does not measure a judge or individual edits.")
+    if len(cases) < 30:
+        print("  First read only. Fewer than 30 eligible drafts.")
+
+
 def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, externals, multiples, sets,
-                 prev_reasons=None, goal=None, edits=None):
+                 prev_reasons=None, goal=None, edits=None, adjustment=None):
     cfg = TARGETS[target]
     kind = cfg["kind"]
     try:
@@ -1219,8 +1383,30 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
         mults = multiples if kind == "count" else []
     else:
         marg, base_lat, n_hist, mults = Marginal([], kind), None, 0, []
+    if not tprof or target != "views" or used_stack or r == 0:
+        adjustment = None
+    location = adjustment["shift"] if adjustment else 0.0
+    if adjustment:
+        notes.append(f"creator model: {adjustment['method']}, {adjustment['n']} prior posts, "
+                     f"{adjustment['n_replayed']} recent eligible replays")
+        if adjustment["method"] == "baseline":
+            notes.append("the adjustment did not improve past median error. Kept the original estimate.")
+        else:
+            notes.append(f"view median before creator adjustment {fmt_est(from_latent(base_lat + marg.q(r * z_used), kind))}")
+        notes.append("nearest posts: " + ", ".join(item["video_id"] for item in adjustment["matches"]))
+
+        topic, curve = adjustment.get("topic_activity"), adjustment.get("retention")
+        if topic:
+            notes.append(f"similar text or music on this account: {topic['latest_10']}/10 recent posts, "
+                         f"{topic['previous_10']}/10 before those. No platform trend inferred.")
+        if curve:
+            notes.append(f"estimated retention from {curve['n']} measured curves, seconds 0 onward (%): "
+                         f"{curve['percent_by_second']}")
+        if adjustment["method"] == "multimedia":
+            notes.append("media distances improved this account's past median forecasts. Evidence is account-specific.")
+
     def forecast_at(z):
-        result = make_forecast(z, r, marg, base_lat, kind, mults, goal if target == "views" else None)
+        result = make_forecast(z, r, marg, base_lat, kind, mults, goal if target == "views" else None, location)
         if not tprof:
             for field in ("p", "base", "thresholds"):
                 result[field] = {}
@@ -1240,6 +1426,10 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
         "confidence": level, "confidence_reasons": reasons, "resolved": False,
         "version": VERSION, "goal_views": goal if target == "views" else None,
     }
+    if adjustment:
+        entry["creator_model"] = adjustment
+        entry["forecast_location"] = r * z_used + location
+        entry["median_without_adjustment"] = from_latent(base_lat + marg.q(r * z_used), kind)
     if sets:
         entry["what_if"] = {"changes": sets, "p": fc_alt["p"],
                             "quantiles": fc_alt["quantiles"]}
@@ -1331,12 +1521,15 @@ def cmd_forecast(args):
         name, _, val = item.partition("=")
         externals[name.strip()] = parse_num(val)
     multiples = parse_multiples(args.multiples)
+    adjustment = None
+    if "views" in targets:
+        adjustment = draft_adjustment(data, prof or {}, video_id, judges[0], args.no_creator)
     entries = []
     for i, target in enumerate(targets):
         if i:
             print()
         entry = forecast_one(data, target, judges, alt, video_id, prof, cal, externals, multiples, sets,
-                             entries[-1]["confidence_reasons"] if entries else None, args.goal, edits)
+                             entries[-1]["confidence_reasons"] if entries else None, args.goal, edits, adjustment)
         if entry:
             entries.append(entry)
     if not entries:
@@ -1522,7 +1715,7 @@ def cmd_rank(args):
 
 
 SNAP_FIELDS = ["video_id", "recorded_at", "age_min", "views", "likes", "comments", "shares", "saves",
-               "completion_rate", "avg_watch_s"]
+               "completion_rate", "avg_watch_s", "views_day0"]
 
 
 def read_snapshots(data, history=()):
@@ -1533,11 +1726,15 @@ def read_snapshots(data, history=()):
         for key, minutes in CHECKPOINTS.items():
             views = parse_num(row.get(key))
             if views is not None:
-                latest[row["video_id"], minutes] = dict(video_id=row["video_id"], age_min=minutes, views=views)
+                entry = dict(video_id=row["video_id"], age_min=minutes, views=views)
+                if minutes == 1440:
+                    entry.update({field: row[k] for k, field in EARLY_COUNTS.items() if row.get(k) is not None})
+                latest[row["video_id"], minutes] = entry
     for row in read_csv(path)[0] if path.exists() else []:
         age, views = parse_num(row.get("age_min")), parse_num(row.get("views"))
         if age and age > 0 and views is not None and views >= 0:
-            latest[row["video_id"], age] = row
+            slot = latest.setdefault((row["video_id"], age), {})
+            slot.update({k: v for k, v in row.items() if v not in (None, "")})
     return list(latest.values())
 
 
@@ -1546,11 +1743,15 @@ def cmd_snapshot(args):
     path = data / "snapshots.csv"
     if not math.isfinite(args.age_min) or args.age_min <= 0:
         sys.exit("Use a positive age in minutes.")
+    if args.views_day0 is not None and (args.age_min != 1440 or args.views_day0 > args.views):
+        sys.exit("Supply the posting-date count only alongside the 1440-minute reading, no larger than that reading.")
     rows = read_snapshots(data)
     existing = next((r for r in rows if r["video_id"] == args.video_id
                      and parse_num(r["age_min"]) == args.age_min), None)
     row = dict(existing or {})
     row.update({k: getattr(args, k) for k in SNAP_FIELDS if getattr(args, k, None) is not None})
+    if (parse_num(row.get("views_day0")) or 0) > args.views:
+        sys.exit("Correct --views-day0 as well. It exceeds the updated first-day count.")
     row["recorded_at"] = now_iso()
     check_metrics(row)
     if existing is None:
@@ -1606,6 +1807,43 @@ def comparable_views(snaps, finals, age, exclude=None, horizon_days=None):
             if early is not None and 0 <= early <= finals[vid]}
 
 
+def growth_inputs(snaps, start="day0"):
+    """Use the same pair of readings for every post, with no interpolation across hours."""
+    if start == "off":
+        return {}
+    first = {} if start == "day0" else {
+        row["video_id"]: parse_num(row["views"]) for row in snaps if parse_num(row["age_min"]) == float(start)}
+    result = {}
+    for row in snaps:
+        if parse_num(row["age_min"]) != 1440:
+            continue
+        vid = row["video_id"]
+        initial = parse_num(row.get("views_day0")) if start == "day0" else first.get(vid)
+        signal = creator.trajectory(initial, parse_num(row["views"]),
+                                    *(parse_num(row.get(k)) for k in ("likes", "shares", "comments", "saves")))
+        if signal is not None:
+            result[vid] = signal
+    return result
+
+
+def growth_history(inputs, ids, finals):
+    output = []
+    for vid in ids:
+        if vid in inputs and finals.get(vid) is not None:
+            g = math.log10(finals[vid] + 1) - inputs[vid][0]
+            if g >= 0:
+                output.append((inputs[vid], g))
+    return output
+
+
+def empirical_quantile(values, p):
+    """Interpolate sorted observations at i/(n+1), constant beyond observed ranks."""
+    n = len(values)
+    pos = clip((n + 1) * p - 1, 0, n - 1)
+    i = int(pos)
+    return values[i] + (pos - i) * (values[min(i + 1, n - 1)] - values[i])
+
+
 class Nowcast:
     """One predictive distribution for counts, intervals and target probabilities."""
 
@@ -1627,7 +1865,7 @@ class Nowcast:
             self.sd = math.sqrt(1 / (w0 + w1))
             self.note += f", pre-post weight within regression {w0 / (w0 + w1):.0%}"
 
-        self.growth = []
+        self.growth, self.neighbors, self.channels = [], [], []
         if (len(comps) >= 10 and platform_key(profile.get("platform") or "") == "tiktok"
                 and profile.get("min_age_days", 7) == 7 and 1440 / 1.6 <= age <= 1440 * 1.6):
             # Include ties at the cutoff so file order never decides which videos count.
@@ -1635,19 +1873,26 @@ class Nowcast:
             k = min(len(comps), max(20, round(len(comps) / 2)))
             limit = sorted(distances)[k - 1]
             self.growth = sorted(y - x for x, y, d in zip(early, final, distances) if d <= limit)
-            self.note += f", 75% weight on growth from {len(self.growth)} similar starts"
+            self.note += f", initial growth estimate from {len(self.growth)} similar starts"
 
-    def log_quantile(self, p, regression_only=False):
+    def use_trajectory(self, current, previous):
+        if self.growth:
+            self.neighbors, self.channels = creator.similar_growth(current, previous)
+            if self.neighbors:
+                self.note += f", {len(self.neighbors)} trajectory neighbors using {', '.join(self.channels)}"
+        return self
+
+    def log_quantile(self, p, regression_only=False, previous_version=False):
         parametric = max(self.m + t_ppf(p, self.df) * self.sd, self.x)
         if regression_only or not self.growth:
             return parametric
-        # Linear interpolation with order statistic i at i/(n+1), constant beyond observed ranks.
-        n = len(self.growth)
-        pos = clip((n + 1) * p - 1, 0, n - 1)
-        i = int(pos)
-        delta = self.growth[min(i + 1, n - 1)] - self.growth[i]
-        empirical = self.x + self.growth[i] + (pos - i) * delta
-        return 0.75 * empirical + 0.25 * parametric
+        empirical = self.x + empirical_quantile(self.growth, p)
+        previous = 0.75 * empirical + 0.25 * parametric
+        if previous_version or not self.neighbors:
+            return previous
+        # Shift the median 70% toward matched growth but keep half of each range's spread.
+        offset = empirical_quantile(self.neighbors, .5) + self.x - self.log_quantile(.5, previous_version=True)
+        return max(self.x, .5 * (self.x + empirical_quantile(self.neighbors, p) + previous) + .2 * offset)
 
     def quantiles(self):
         return {key: max(self.views, 10 ** self.log_quantile(p) - 1)
@@ -1670,7 +1915,7 @@ class Nowcast:
         return 1 - (lo + hi) / 2
 
 
-def replay_nowcasts(rows, snaps, profile, age):
+def replay_nowcasts(rows, snaps, profile, age, growth_start="day0"):
     """Use only dated results whose agreed horizon passed strictly before the checkpoint."""
     lag = profile.get("min_age_days", 7.0)
     if not math.isfinite(age) or age <= 0 or age >= lag * 1440:
@@ -1682,7 +1927,8 @@ def replay_nowcasts(rows, snaps, profile, age):
     if any(date is None for date, _ in dated):
         sys.exit("Replay needs posted_at for every final view count. Import dated history first.")
     dated.sort()
-    earlier = []
+    trajectories = growth_inputs(snaps, growth_start) if age == 1440 else {}
+    earlier, linked = [], []
     cursor = 0
     for date, vid in dated:
         cutoff = date + dt.timedelta(minutes=age) - dt.timedelta(days=lag)
@@ -1690,14 +1936,16 @@ def replay_nowcasts(rows, snaps, profile, age):
             previous = dated[cursor][1]
             if previous in pairs:
                 earlier.append(pairs[previous])
+                linked.extend(growth_history(trajectories, [previous], finals))
             cursor += 1
         if observed.get(vid) is not None and len(earlier) >= 5:
-            yield vid, Nowcast(earlier, observed[vid], age, profile), finals[vid]
+            model = Nowcast(earlier, observed[vid], age, profile)
+            yield vid, model.use_trajectory(trajectories.get(vid), linked), finals[vid]
 
 
-def nowcast_errors(model, actual, regression_only=False):
+def nowcast_errors(model, actual, regression_only=False, previous_version=False):
     """Log-scale point and central 80% interval scores. Lower errors are better."""
-    lo, med, hi = (model.log_quantile(p, regression_only) for p in (.1, .5, .9))
+    lo, med, hi = (model.log_quantile(p, regression_only, previous_version) for p in (.1, .5, .9))
     y = math.log10(actual + 1)
     return abs(y - med), float(lo <= y <= hi), hi - lo + 10 * max(0, lo - y, y - hi)
 
@@ -1710,17 +1958,22 @@ def cmd_backtest_nowcast(args):
     rows = read_csv(data / "history.csv")[0]
     validate_history(rows, profile.get("platform"))
     lag = profile.get("min_age_days", 7.0)
-    cases = list(replay_nowcasts(mature_rows(rows, lag), read_snapshots(data, rows), profile, args.age_min))
+    cases = list(replay_nowcasts(mature_rows(rows, lag), read_snapshots(data, rows), profile, args.age_min, args.growth_start))
     if not cases:
         sys.exit(f"No eligible {args.age_min:g}-minute checkpoints. Each needs a dated final and five "
                  "earlier settled posts with comparable checkpoints.")
     changed = sum(bool(model.growth) for _, model, _ in cases)
     print(f"REPLAY  {len(cases)} posts at {args.age_min:g} min, final horizon {lag:g} days. "
           f"Earlier settled results only. No pre-post judgments. Similar-start adjustments: {changed}.")
-    for label, regression in [("current", False), ("regression alone", True)]:
+    linked = sum(bool(model.neighbors) for _, model, _ in cases)
+    if linked:
+        print(f"  Two readings: {linked} adjusted posts, earlier reading {args.growth_start}.")
+    for label, regression in [("current", False), ("0.3.0", False), ("regression alone", True)]:
+        if label == "0.3.0" and not linked:
+            continue
         if regression and not changed:
             continue
-        scores = [nowcast_errors(model, actual, regression) for _, model, actual in cases]
+        scores = [nowcast_errors(model, actual, regression, label == "0.3.0") for _, model, actual in cases]
         err, cover, interval = map(statistics.mean, zip(*scores))
         print(f"  {label}: mean absolute log10 error {err:.4f}, 80% coverage {pct(cover)}, "
               f"interval score {interval:.4f}")
@@ -1778,6 +2031,9 @@ def cmd_nowcast(args):
         rate_readout(cur, done)
         return
     model = Nowcast(comps, v, age, prof, prior)
+    if age == 1440 and model.growth:
+        inputs = growth_inputs(snaps, args.growth_start)
+        model.use_trajectory(inputs.get(args.video_id), growth_history(inputs, finals, finals))
     quant = model.quantiles()
     print(f"  final {target} (80% range): {fmt_est(quant['p10'])} to {fmt_est(quant['p90'])}, "
           f"median {fmt_est(quant['p50'])}")
@@ -1789,7 +2045,9 @@ def cmd_nowcast(args):
     base = tprof["baseline"] if tprof else None
     events = count_events(base, multiples, goal)
     entry.update(version=VERSION, p={}, thresholds={"counts": events}, baseline=base, goal_views=goal,
-                 method="local_growth" if model.growth else "loglog", n_similar=len(model.growth))
+                 method="trajectory" if model.neighbors else ("local_growth" if model.growth else "loglog"),
+                 n_similar=len(model.growth), n_neighbors=len(model.neighbors), channels=model.channels,
+                 growth_start=args.growth_start if model.neighbors else None)
     for key, threshold in events.items():
         pk = model.probability(threshold)
         entry["p"][key] = pk
@@ -1837,6 +2095,10 @@ def cmd_resolve(args):
             row[key] = val
     if all(get_target(row, t) is None for t in TARGETS):
         sys.exit("Give at least one final number, e.g. --views 12000")
+    card = read_json(data / "library" / check_id(args.video_id) / "card.json", {}) or {}
+    for key, value in card.get("creative", {}).items():
+        if key in ("duration_s", "caption", "on_screen_text", "music_id", "transcript") and not row.get(key):
+            row[key] = value
     row["source"] = "resolve"                   # a resolved post is final, whatever its age
     old = read_json(data / "profile.json", {}) or {}
     if args.posted_at and not parse_posted(args.posted_at):
@@ -1876,6 +2138,17 @@ def cmd_resolve(args):
         p["actual"], p["resolved"] = actual, True
         scored.append(p)
     write_jsonl(data / "predictions.jsonl", preds)
+    cal = load_calibration(data)
+    updated = []
+    for target in sorted({p["target"] for p in scored if p["kind_of_forecast"] == "prepost"}):
+        entries = live_entries(preds, target)
+        if len(entries) >= 5:
+            rho = spearman([p["z_used"] for p in entries], [p["actual"]["rp"] for p in entries])
+            set_live(cal, target, len(entries), rho)
+            updated.append(target)
+    if updated:
+        write_json(data / "calibration.json", cal)
+        print(f"  Recomputed live reliability for future forecasts: {', '.join(updated)}")
     card_path = data / "library" / args.video_id / "card.json"
     card = read_json(card_path)
     if card is not None:
@@ -1893,7 +2166,7 @@ def cmd_resolve(args):
         print(line + f"; the 80% range was {inside}")
         if a["hits"]:
             print("    " + ", ".join(f"{key}: {'hit' if hit else 'miss'}" for key, hit in a["hits"].items()))
-    print(f"  Run `vforecast.py scoreboard --data {data}` to update accuracy and reliability.")
+    print(f"  Run `vforecast.py scoreboard --data {data}` for the accuracy report.")
 
 
 def score_block(z, rp, label):
@@ -1917,12 +2190,7 @@ def cmd_scoreboard(args):
     cal = load_calibration(data)
     any_target = False
     for target in TARGETS:
-        latest = {}
-        for p in preds:
-            if (p.get("kind_of_forecast") == "prepost" and p.get("target") == target and p.get("resolved")
-                    and "rp" in p.get("actual", {})):
-                latest[p["video_id"]] = p
-        entries = list(latest.values())
+        entries = live_entries(preds, target)
         if not entries:
             continue
         any_target = True
@@ -1933,6 +2201,15 @@ def cmd_scoreboard(args):
         z = [p["z_used"] for p in entries]
         rp = [p["actual"]["rp"] for p in entries]
         rho = score_block(z, rp, "ranking skill")
+        if any("creator_model" in p for p in entries):
+            loc = [p.get("forecast_location", p["z_used"] * p.get("r_used", 1)) for p in entries]
+            score_block(loc, rp, "combined forecast (kept separate from judge calibration)")
+            matched = [p for p in entries if p.get("median_without_adjustment") is not None]
+            errors = [(abs(math.log10(p["actual"]["value"] + 1) - math.log10(pred + 1)))
+                      for p in matched for pred in (p["quantiles"]["p50"], p["median_without_adjustment"])]
+            if errors:
+                print(f"  Creator model on {len(matched)} matched posts: log error {statistics.mean(errors[::2]):.4f} "
+                      f"vs {statistics.mean(errors[1::2]):.4f} without the adjustment")
         keys = {k for p in entries for k in p.get("p", {})}
         ordered = [k for k in ("above_baseline", "top_quartile") if k in keys]
         ordered += sorted((k for k in keys if k.startswith("x")), key=lambda k: float(k[1:]))
@@ -1964,11 +2241,7 @@ def cmd_scoreboard(args):
         rest = statistics.median([rp[i] for i in order[third:]]) if len(z) > third else float("nan")
         if entries[0]["kind"] != "rate01" and math.isfinite(rho):
             print(f"  top third by forecast finished at a median {10 ** top:.2f}x baseline vs {10 ** rest:.2f}x for the rest")
-        if not math.isnan(rho):
-            cal.setdefault("targets", {}).setdefault(target, {})["live"] = {"r": round(rho, 4), "n": len(entries),
-                                                                            "updated_at": now_iso()}
-        else:
-            cal.get("targets", {}).get(target, {}).pop("live", None)
+        set_live(cal, target, len(entries), rho)
         r, src, _ = reliability(cal, target)
         print(f"  reliability now in use: r={r:.2f}  [{src}]")
         if len(entries) < 15:
@@ -2115,7 +2388,7 @@ def cmd_backtest_score(args):
         sys.exit("Use --apply to fit and save a stack.")
     compare = list(dict.fromkeys([c.strip() for c in (args.compare or "").split(",") if c.strip()] + stack_cols))
     for col in compare:
-        if col.lower() in set(CANON + list(CHECKPOINTS) + list(TARGETS) + ["judge", "relative_performance", "judge_z"]):
+        if col.lower() in set(CANON + list(CHECKPOINTS) + list(EARLY_COUNTS) + ["retention_pct"] + list(TARGETS) + ["judge", "relative_performance", "judge_z"]):
             sys.exit(f"{col}: supply a separate pre-post predictor column, never the observed outcome.")
         if col not in rows[0]:
             sys.exit(f"Unknown predictor column: {col}.")
@@ -2360,6 +2633,7 @@ def build_parser():
     sp.add_argument("--goal", type=view_goal, help="also estimate the chance of reaching this many views, e.g. 10K")
     sp.add_argument("--multiples", default="2,3,10", help="breakout thresholds as multiples of baseline")
     sp.add_argument("--external", action="append", help="external signal name=value (used only with a fitted stack)")
+    sp.add_argument("--no-creator", action="store_true", help="use the original rubric-only view forecast")
     sp.add_argument("--no-log", action="store_true", help="do not write to predictions.jsonl / library")
     sp.add_argument("--out", help="also write the forecast JSON here")
 
@@ -2381,11 +2655,14 @@ def build_parser():
     sp.add_argument("--video-id", required=True)
     sp.add_argument("--age-min", type=float, required=True, help="minutes since posting")
     sp.add_argument("--views", type=nonnegative_number, required=True)
+    sp.add_argument("--views-day0", type=nonnegative_number, help="posting-date count for a day-one update")
     for name in ("likes", "comments", "shares", "saves", "avg-watch-s"):
         sp.add_argument(f"--{name}", type=nonnegative_number)
     sp.add_argument("--completion-rate", type=rate_number)
 
     sp = add("nowcast", cmd_nowcast, "update the forecast from early metrics")
+    sp.add_argument("--growth-start", choices=("day0", "60", "180", "off"), default="day0",
+                    help="earlier cumulative reading paired with the 1440-minute count")
     sp.add_argument("--video-id", required=True)
     sp.add_argument("--goal", type=view_goal, help="view goal (default: inherit the pre-post goal)")
     sp.add_argument("--multiples", default="2,3,10")
@@ -2399,7 +2676,11 @@ def build_parser():
 
     sp = add("scoreboard", cmd_scoreboard, "score resolved forecasts and recalibrate")
 
+    add("backtest-drafts", cmd_backtest_drafts, "check creator adjustments on earlier drafts")
+
     sp = add("backtest-nowcast", cmd_backtest_nowcast, "replay historical checkpoints without updating calibration")
+    sp.add_argument("--growth-start", choices=("day0", "60", "180", "off"), default="day0",
+                    help="earlier cumulative reading paired with the 1440-minute count")
     sp.add_argument("--age-min", type=float, default=1440, help="exact checkpoint to evaluate (default: 1440)")
 
     sp = add("backtest-prepare", cmd_backtest_prepare, "build a blind queue from history videos")

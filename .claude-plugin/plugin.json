@@ -1,7 +1,7 @@
 {
   "name": "virality-forecaster",
   "description": "Forecast how a short-form video will perform as calibrated odds against the account's own baseline, update from early stats, and score every forecast",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": {
     "name": "Ali Yassine"
   },

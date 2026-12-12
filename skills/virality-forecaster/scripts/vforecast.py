@@ -29,6 +29,8 @@ import argparse
 import builtins
 import csv
 import datetime as dt
+import hashlib
+import io
 import json
 import math
 import os
@@ -44,7 +46,7 @@ try:
 except ImportError:                                    # pragma: no cover
     sys.exit("vforecast needs numpy:  pip install numpy")
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ND = statistics.NormalDist()
 
 # ----------------------------------------------------------------------------- configuration
@@ -153,10 +155,17 @@ def to_latent(v, kind):
 
 def from_latent(x, kind):
     if kind == "count":
-        return max(10 ** x - 1.0, 0.0)
+        value = max(10 ** x - 1.0, 0.0)
+        return snap_roundoff(value)
     if kind == "ratio":
         return 10 ** x
     return expit(x)
+
+
+def snap_roundoff(value):
+    """Keep 100 views at 100 after the log transform and its inverse."""
+    integer = round(value)
+    return float(integer) if math.isclose(value, integer, rel_tol=1e-14, abs_tol=1e-12) else value
 
 
 def rankdata(a):
@@ -278,7 +287,11 @@ def ordinal(p):
 
 
 def pct(p):
-    return f"{100 * p:.0f}%" if 0.005 <= p <= 0.995 else (f"{100 * p:.1f}%")
+    if 0 < p < .001:
+        return "<0.1%"
+    if .999 < p < 1:
+        return ">99.9%"
+    return f"{100 * p:.0f}%" if .01 <= p <= .99 or p in (0, 1) else f"{100 * p:.1f}%"
 
 
 # ----------------------------------------------------------------------------- io helpers
@@ -297,7 +310,10 @@ def read_json(path, default=None):
     path = Path(path)
     if not path.exists():
         return default
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        sys.exit(f"{path}: invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}")
 
 
 def write_json(path, obj):
@@ -322,7 +338,7 @@ def read_csv(path):
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
     except csv.Error:
         dialect = csv.excel
-    reader = csv.DictReader(text.splitlines(), dialect=dialect)
+    reader = csv.DictReader(io.StringIO(text, newline=""), dialect=dialect)
     rows = [dict(r) for r in reader]
     return rows, list(reader.fieldnames or [])
 
@@ -362,11 +378,25 @@ def parse_num(s, rate=False):
             return None
         if is_pct:
             v /= 100.0
-    if math.isnan(v):
+    if not math.isfinite(v):
         return None
-    if rate and v > 1.0:            # "45" meaning 45%
+    if rate and v > 1.0 and not str(s).strip().endswith("%"):  # "45" meaning 45%
         v /= 100.0
     return v
+
+
+def nonnegative_number(text):
+    value = parse_num(text)
+    if value is None or value < 0 or "%" in text:
+        raise argparse.ArgumentTypeError("Use a nonnegative number, e.g. 1400 or 1.4K.")
+    return value
+
+
+def rate_number(text):
+    value = parse_num(text, rate=True)
+    if value is None or not 0 <= value <= 1:
+        raise argparse.ArgumentTypeError("Use a rate between 0 and 100%, e.g. 0.25 or 25%.")
+    return value
 
 
 def parse_duration(s):
@@ -388,10 +418,10 @@ def detect_date_parser(values, fmt=None):
     if not vals:
         return None, None
     if fmt:
-        return (lambda v: dt.datetime.strptime(v.strip(), fmt)), None
+        return (lambda v: naive_utc(dt.datetime.strptime(v.strip(), fmt))), None
 
     def iso(v):
-        return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).replace(tzinfo=None)
+        return naive_utc(dt.datetime.fromisoformat(v.replace("Z", "+00:00")))
 
     passing = []
     for name, parser in [("ISO", iso)] + [(f, (lambda v, f=f: dt.datetime.strptime(v, f))) for f in DATE_FORMATS]:
@@ -475,9 +505,13 @@ def normalize_history(raw_rows, headers, overrides, order, date_format=None):
     return rows, info
 
 
+def naive_utc(value):
+    return value.astimezone(dt.timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
 def parse_posted(text):
     try:
-        return dt.datetime.fromisoformat(str(text).strip()).replace(tzinfo=None)
+        return naive_utc(dt.datetime.fromisoformat(str(text).strip().replace("Z", "+00:00")))
     except (ValueError, TypeError):
         return None
 
@@ -486,7 +520,7 @@ def mature_rows(rows, min_age_days=7.0):
     """Posts still collecting views would drag the baseline down, so they wait outside the profile."""
     if not min_age_days:
         return list(rows)
-    now, out = dt.datetime.now(), []
+    now, out = naive_utc(dt.datetime.now(dt.timezone.utc)), []
     for r in rows:
         d = parse_posted(r.get("posted_at")) if r.get("posted_at") else None
         if r.get("source") != "resolve" and d is not None and (now - d).total_seconds() < min_age_days * 86400:
@@ -503,6 +537,52 @@ def merge_resolved(hist_path, rows):
     old, _ = read_csv(hist_path)
     keep = [r for r in old if r.get("source") == "resolve" and r.get("video_id") not in ids]
     return rows + keep, len(keep)
+
+
+def check_id(vid):
+    if (not isinstance(vid, str) or not vid.strip() or vid.strip() in (".", "..")
+            or re.search(r"[/\\:\x00-\x1f]", vid)):
+        sys.exit("Use a nonempty video_id without paths, colons or control characters.")
+    return vid
+
+
+def check_metrics(row):
+    for key in ("views", "likes", "comments", "shares", "saves", "completion_rate", "hook_rate",
+                "avg_watch_s", "duration_s"):
+        raw = row.get(key)
+        if raw is None or str(raw).strip().lower() in ("", "-", "n/a", "na", "none", "null", "nan"):
+            continue
+        rate = key.endswith("_rate")
+        val = parse_duration(raw) if key.endswith("_s") else parse_num(raw, rate=rate)
+        if (val is None or not math.isfinite(val) or val < 0 or (rate and val > 1) or (not rate and "%" in str(raw))
+                or (key == "duration_s" and val == 0)):
+            sys.exit(f"{row.get('video_id', 'Post')}: invalid {key} {raw!r}. Check counts, durations and percentages.")
+
+
+def platform_key(name):
+    if not isinstance(name, str):
+        sys.exit("Platform must be a name such as reels, tiktok or shorts.")
+    key = re.sub(r"[\s_-]", "", (name or "").lower())
+    return {"instagram": "reels", "instagramreels": "reels", "igreels": "reels",
+            "youtubeshorts": "shorts", "youtube": "shorts", "snapchatspotlight": "spotlight"}.get(key, key)
+
+
+def validate_history(rows, platform):
+    ids = set()
+    platforms = {platform_key(platform)} if platform else set()
+    for row in rows:
+        vid = check_id(row.get("video_id"))
+        if vid in ids:
+            sys.exit(f"Duplicate video_id {vid!r}. Use one history row per post.")
+        ids.add(vid)
+        check_metrics(row)
+        if row.get("platform"):
+            platforms.add(platform_key(row["platform"]))
+    if len(platforms) > 1:
+        sys.exit(f"Platforms differ ({', '.join(sorted(platforms))}). Use one export and data folder per platform.")
+    if rows and all(parse_posted(r.get("posted_at")) for r in rows):
+        rows.sort(key=lambda r: parse_posted(r["posted_at"]))
+    return platform or next(iter(platforms), None)
 
 
 def get_target(row, target):
@@ -526,31 +606,34 @@ def get_target(row, target):
     return g(target, rate=(kind == "rate01"))
 
 
-def rolling_rp(latents, window=10):
-    """Relative performance of each post vs the median of the `window` posts before it.
-
-    Early posts do not have a full window behind them, so they borrow the posts right after
-    them to fill it. Every baseline then rests on the same number of posts, which keeps the
-    spread of early posts comparable with the spread a new post will be measured against.
-    """
+def rolling_rp(latents, window=10, dates=None, lag_days=0):
+    """Use only preceding results. With dated backtests wait for the outcome horizon, too."""
     n = len(latents)
     base, rp = [None] * n, [None] * n
-    valid = [i for i, x in enumerate(latents) if x is not None]
-    for pos, i in enumerate(valid):
-        prev = valid[max(0, pos - window):pos]
-        pool = prev + valid[pos + 1:pos + 1 + window - len(prev)]
-        if len(pool) < 2:
+    if window < 2:
+        raise ValueError("the baseline window needs at least 2 posts")
+    history = []
+    cursor = 0
+    for i, value in enumerate(latents):
+        while cursor < i:
+            if dates and dates[i] and dates[cursor] and (dates[i] - dates[cursor]).total_seconds() < lag_days * 86400:
+                break
+            if latents[cursor] is not None:
+                history.append(latents[cursor])
+            cursor += 1
+        if value is None or len(history) < 2:
             continue
-        b = statistics.median([latents[j] for j in pool])
-        base[i], rp[i] = b, latents[i] - b
+        base[i] = statistics.median(history[-window:])
+        rp[i] = value - base[i]
     return base, rp
 
 
-def history_rp(rows, target, window):
+def history_rp(rows, target, window, lag_days=0):
     kind = TARGETS[target]["kind"]
     vals = [get_target(r, target) for r in rows]
-    lat = [None if v is None or (kind != "count" and v <= 0) else to_latent(v, kind) for v in vals]
-    base, rp = rolling_rp(lat, window)
+    lat = [None if v is None or (kind == "ratio" and v <= 0) else to_latent(v, kind) for v in vals]
+    dates = [parse_posted(r.get("posted_at")) for r in rows] if lag_days else None
+    base, rp = rolling_rp(lat, window, dates, lag_days)
     return vals, lat, base, rp
 
 
@@ -562,25 +645,25 @@ def build_profile(rows, window=10, platform=None, min_age_days=7.0):
         vals, lat, _, rp = history_rp(use, target, window)
         good = [x for x in lat if x is not None]
         rps = sorted(x for x in rp if x is not None)
-        if len(good) < 3 or len(rps) < 3:
+        if len(good) < 3 or not rps:
             continue
         base_now = statistics.median(good[-window:])
         prof["targets"][target] = {
             "kind": cfg["kind"], "n": len(good), "baseline_latent": base_now,
             "baseline": from_latent(base_now, cfg["kind"]), "rp_sorted": [round(x, 5) for x in rps],
-            "median_latent_all": statistics.median(good),
+            "median_latent_all": statistics.median(good), "n_residuals": len(rps),
         }
     return prof
 
 
-def card_outcomes(rows, video_id, window):
+def card_outcomes(rows, video_id, window, lag_days=0):
     """Known results of one history video, as relative performance per target."""
     idx = next((i for i, r in enumerate(rows) if r.get("video_id") == video_id), None)
     out = {}
     if idx is None:
         return out
     for target in TARGETS:
-        vals, _, _, rp = history_rp(rows, target, window)
+        vals, _, _, rp = history_rp(rows, target, window, lag_days)
         if rp[idx] is not None:
             out[target] = {"value": vals[idx], "rp": rp[idx]}
     return out
@@ -588,7 +671,7 @@ def card_outcomes(rows, video_id, window):
 
 def write_card(data, video_id, judge, subscores, blind=None, outcome=None):
     """One judged video in the account's library: what was seen, how it scored, how it did."""
-    path = Path(data) / "library" / video_id / "card.json"
+    path = Path(data) / "library" / check_id(video_id) / "card.json"
     old = read_json(path, {}) or {}
     card = {"video_id": video_id, "created_at": now_iso(), "platform": judge.get("platform"),
             "audience": judge.get("audience"), "description": judge.get("description"),
@@ -615,7 +698,8 @@ class Marginal:
         xs = sorted(float(x) for x in rp_sorted)
         self.n = n = len(xs)
         floor = SIGMA_FLOOR[kind][0 if n >= 15 else 1]
-        med = statistics.median(xs) if xs else 0.0
+        # With one or two residuals, center the smooth component at the current baseline.
+        med = statistics.median(xs) if n >= 3 else 0.0
         sigma = floor
         if n >= 2:
             sigma = max(1.4826 * statistics.median([abs(x - med) for x in xs]), floor)
@@ -716,7 +800,7 @@ def judge_signal(judges, target, data=None, use_context=True, use_anchor=True, v
         ps = [float(j["anchor_percentile"]) for j in judges if j.get("anchor_percentile") is not None]
         if ps:
             p = sum(ps) / len(ps)
-            p = p / 100.0 if p > 1 else p
+            p /= 100.0
             anchor_z = phinv(clip(p, 0.02, 0.98))
             content_z = 0.5 * content_z + 0.5 * anchor_z
     context_z, context_checked = 0.0, False
@@ -724,7 +808,9 @@ def judge_signal(judges, target, data=None, use_context=True, use_anchor=True, v
         sums = []
         for j in judges:
             c = j.get("context") or {}
-            if c.get("checked") is False:
+            if c.get("checked") is not True:
+                continue
+            if any(c.get(k) for k in CONTEXT_KEYS) and not c.get("sources"):
                 continue
             if any(c.get(k) is not None for k in CONTEXT_KEYS):
                 sums.append(sum(clip(float(c.get(k) or 0), -2, 2) for k in CONTEXT_KEYS))
@@ -762,7 +848,24 @@ def reliability(cal, target):
     return clip(math.tanh(num / den), 0.0, 0.9), " + ".join(parts), n_obs
 
 
-def make_forecast(z, r, marg, base_latent, kind, multiples=(2, 3, 10)):
+def count_events(base, multiples, goal=None):
+    """Freeze each event on the original count scale, before transforming it."""
+    events = {}
+    if base is not None and base > 0:
+        for k in multiples:
+            events[f"x{k:g}"] = snap_roundoff(base * k)
+    if goal is not None:
+        events[f"views_ge_{goal}"] = goal
+    return events
+
+
+def event_label(key):
+    if key.startswith("views_ge_"):
+        return f"reaches {int(key[9:]):,} views or more"
+    return f"reaches {key[1:]}x the baseline or more"
+
+
+def make_forecast(z, r, marg, base_latent, kind, multiples=(2, 3, 10), goal=None):
     """Gaussian-copula forecast: the signal moves the outcome only as far as its reliability allows."""
     r = clip(r, 0.0, 0.95)
     mu, sd = r * z, math.sqrt(1 - r * r)
@@ -774,9 +877,12 @@ def make_forecast(z, r, marg, base_latent, kind, multiples=(2, 3, 10)):
     out["p"]["above_baseline"], out["base"]["above_baseline"] = exceed(marg.z(0.0))
     out["p"]["top_quartile"], out["base"]["top_quartile"] = exceed(phinv(0.75))
     out["thresholds"] = {"top_quartile_rp": marg.q(phinv(0.75))}
-    if kind != "rate01":
-        for k in multiples:
-            out["p"][f"x{k:g}"], out["base"][f"x{k:g}"] = exceed(marg.z(math.log10(k)))
+    if kind == "count" and base_latent is not None:
+        events = count_events(from_latent(base_latent, kind), multiples, goal)
+        out["thresholds"]["counts"] = events
+        for key, threshold in events.items():
+            shift = to_latent(threshold, kind) - base_latent
+            out["p"][key], out["base"][key] = exceed(marg.z(shift))
     out["quantiles"] = {}
     for name, q in (("p10", 0.10), ("p25", 0.25), ("p50", 0.50), ("p75", 0.75), ("p90", 0.90)):
         rp = marg.q(mu + sd * phinv(q))
@@ -793,7 +899,10 @@ def confidence_label(n_hist, n_obs, r, signal, blind_spots):
         reasons.append(f"reliability is mostly a prior ({n_obs} scored forecasts on this account; 15+ needed)")
     if n_hist < 10:
         level = "low"
-        reasons.append(f"thin history ({n_hist} posts); the baseline and ranges are rough")
+        reasons.append(f"thin history ({n_hist} posts). Breakout odds can run high with few posts."
+                       if n_hist else "no usable account history for this target")
+    elif n_hist < 30:
+        reasons.append("fewer than 30 settled posts. Rare breakout odds are sensitive to individual results.")
     if signal.get("judge_spread") and signal["judge_spread"] > 0.8:
         level = "low"
         reasons.append("independent judges disagreed noticeably")
@@ -813,16 +922,24 @@ def cmd_profile(args):
     data = data_dir(args)
     hist_path = data / "history.csv"
     old = read_json(data / "profile.json", {}) or {}
-    window = args.window or old.get("window", 10)
+    window = old.get("window", 10) if args.window is None else args.window
     min_age = old.get("min_age_days", 7.0) if args.min_age_days is None else args.min_age_days
     platform = args.platform or old.get("platform")
+    if window < 2 or not math.isfinite(min_age) or min_age < 0:
+        sys.exit("Use --window of at least 2 and a nonnegative --min-age-days.")
+    if old.get("platform") and platform_key(platform) != platform_key(old["platform"]):
+        sys.exit("This data folder belongs to a different platform. Use a separate --data folder.")
     overrides = {}
     for item in args.map or []:
         if "=" not in item:
             sys.exit('--map expects canonical=Column Header, e.g. --map views="Video views"')
         k, v = item.split("=", 1)
+        if k.strip() not in ALIASES:
+            sys.exit(f"Unknown --map field {k!r}. Choose from {', '.join(ALIASES)}.")
         overrides[k.strip()] = v.strip()
     info, carried = None, 0
+    if args.history and args.views:
+        sys.exit("Choose one history source, --history or --views.")
     if args.history:
         raw, headers = read_csv(args.history)
         if not raw:
@@ -830,10 +947,10 @@ def cmd_profile(args):
         rows, info = normalize_history(raw, headers, overrides, args.order, args.date_format)
         if not args.drop_resolved:
             rows, carried = merge_resolved(hist_path, rows)
-        save_history(hist_path, rows)
     elif args.views:
         vals = [parse_num(x) for x in re.split(r"[,\s;]+", args.views.strip()) if x]
-        vals = [v for v in vals if v is not None]
+        if "%" in args.views or any(v is None or v < 0 for v in vals):
+            sys.exit("--views needs valid, nonnegative counts, e.g. 1200, 950, 15K.")
         if len(vals) < 3:
             sys.exit("Give at least 3 view counts (10-30 is better), without thousands separators: 1200, 950, 15000")
         if args.order != "oldest-first":
@@ -841,13 +958,17 @@ def cmd_profile(args):
         rows = [{"video_id": f"v{i + 1:03d}", "views": f"{v:.0f}", "source": "list"} for i, v in enumerate(vals)]
         if not args.drop_resolved:
             rows, carried = merge_resolved(hist_path, rows)
-        save_history(hist_path, rows)
         info = {"ordering": f"list assumed {args.order}", "mapped": {"views": "(list)"}, "warning": None}
     elif hist_path.exists():
         rows, _ = read_csv(hist_path)
     else:
         sys.exit('Give --history file.csv or --views "1200, 900, ..." (most recent first unless --order oldest-first).')
+    platform = validate_history(rows, platform)
     prof = build_profile(rows, window, platform, min_age)
+    if info:
+        if not any(any(get_target(row, t) is not None for t in TARGETS) for row in rows):
+            sys.exit('No usable metrics. Map a column with --map views="Video views" before replacing history.')
+        save_history(hist_path, rows)
     write_json(data / "profile.json", prof)
     print(f"PROFILE  {prof['n_posts']} posts -> {data / 'profile.json'}")
     if info:
@@ -870,8 +991,9 @@ def cmd_profile(args):
         line = f"  {target:16s} n={t['n']:<4d} baseline now {fmt_num(t['baseline'], t['kind'])}"
         if t["kind"] != "rate01":
             line += f"  typical spread x/÷{10 ** m.sigma:.1f}"
-        if t["kind"] == "count":
-            line += "  base rates: " + ", ".join(f">={k}x {pct(1 - phi(m.z(math.log10(k))))}" for k in (2, 3, 10))
+        if t["kind"] == "count" and t["baseline"] > 0:
+            fc = make_forecast(0, 0, m, t["baseline_latent"], "count")
+            line += "  base rates: " + ", ".join(f">={k}x {pct(fc['base'][f'x{k}'])}" for k in (2, 3, 10))
         print(line)
     if prof["n_posts"] < 10:
         print("  NOTE fewer than 10 posts: ranges will be wide and labelled low-confidence.")
@@ -903,7 +1025,7 @@ def cmd_status(args):
     known = sum(1 for c in cards if c.get("outcome"))
     print(f"  library: {len(cards)} judged video(s), {known} with a known outcome "
           f"(anchors need 4+, scoring on this account's own scale needs {MIN_LIBRARY}+)")
-    snaps = read_csv(data / "snapshots.csv")[0] if (data / "snapshots.csv").exists() else []
+    snaps = read_snapshots(data)
     print(f"  early-metric snapshots: {len(snaps)}")
     groups = {}
     for target in (prof["targets"] if prof and prof["targets"] else ["views"]):
@@ -916,15 +1038,54 @@ def cmd_status(args):
         print(f"  stacked signal: {st['signals']} (leave-one-out r={st['r_loo']:.2f}, n={st['n']})")
 
 
+def score_value(key, value):
+    lo, hi = (-2, 2) if key in CONTEXT_KEYS else (1, 7)
+    if key not in SUBSCORES + CONTEXT_KEYS or isinstance(value, bool):
+        sys.exit(f"Invalid score {key}={value!r}. Check references/data-formats.md.")
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        sys.exit(f"{key} must be a number from {lo} to {hi}.")
+    if not lo <= value <= hi:
+        sys.exit(f"{key} must be between {lo} and {hi}.")
+    return value
+
+
 def load_judges(paths):
     judges = []
     for p in paths:
         j = read_json(p)
         if j is None:
             sys.exit(f"Judge file not found: {p}")
-        if "subscores" not in j:
+        if not isinstance(j, dict) or not isinstance(j.get("subscores"), dict):
             sys.exit(f"{p}: missing 'subscores' (see references/data-formats.md)")
+        for key, value in j["subscores"].items():
+            if key not in SUBSCORES:
+                sys.exit(f"{p}: unknown sub-score {key!r}. Choose from {', '.join(SUBSCORES)}.")
+            if value is not None:
+                j["subscores"][key] = score_value(key, value)
+        if not any(val is not None for val in j["subscores"].values()):
+            sys.exit(f"{p}: provide at least one sub-score.")
+        if j.get("input", "video") not in ("video", "storyboard", "script"):
+            sys.exit(f"{p}: input must be video, script or storyboard.")
+        if j.get("anchor_percentile") is not None:
+            a = j["anchor_percentile"]
+            if not isinstance(a, (int, float)) or isinstance(a, bool) or not 0 <= a <= 100:
+                sys.exit(f"{p}: anchor_percentile must be a number from 0 to 100.")
+        context = j.get("context") or {}
+        if not isinstance(context, dict) or not isinstance(context.get("checked", False), bool):
+            sys.exit(f"{p}: use an object for context with checked set to true or false.")
+        for key in CONTEXT_KEYS:
+            if context.get(key) is not None:
+                context[key] = score_value(key, context[key])
+        for field, value in [("sources", context.get("sources")), ("blind_spots", j.get("blind_spots"))]:
+            if value is not None and (not isinstance(value, list) or not all(isinstance(s, str) and s.strip() for s in value)):
+                sys.exit(f"{p}: {field} must be an array of nonempty strings.")
+        if j.get("video_id") is not None:
+            check_id(j["video_id"])
         judges.append(j)
+    if len({j["video_id"] for j in judges if j.get("video_id")}) > 1 or len({j.get("input", "video") for j in judges}) > 1:
+        sys.exit("Independent judges must assess the same video_id and input type.")
     return judges
 
 
@@ -935,11 +1096,41 @@ def parse_sets(items):
         k = k.strip()
         if k not in SUBSCORES + CONTEXT_KEYS:
             sys.exit(f"--set {k}: unknown key. Use one of {SUBSCORES + CONTEXT_KEYS}")
-        val = parse_num(v)
-        if val is None:
-            sys.exit(f"--set {item}: the value must be a number")
-        out[k] = val
+        out[k] = score_value(k, v)
     return out
+
+
+def parse_multiples(text):
+    try:
+        values = [float(v) for v in text.split(",") if v.strip()]
+    except ValueError:
+        sys.exit("--multiples expects comma-separated numbers, e.g. 2,3,10.")
+    if any(not math.isfinite(v) or v <= 1 for v in values):
+        sys.exit("Breakout multiples must be finite numbers greater than 1.")
+    return list(dict.fromkeys(values))
+
+
+def view_goal(text):
+    value = parse_num(text)
+    if not value or value < 1 or not value.is_integer() or "%" in text:
+        raise argparse.ArgumentTypeError("Use a positive whole view count, e.g. 10000 or 10K.")
+    return int(value)
+
+
+def proposed_edits(judge):
+    fixes = judge.get("fixes")
+    if not isinstance(fixes, list) or not fixes:
+        sys.exit("--edits needs fixes in the first judge file. See references/data-formats.md.")
+    for fix in fixes:
+        if (not isinstance(fix, dict) or fix.get("moves") not in SUBSCORES
+                or not isinstance(fix.get("change"), str) or not fix["change"].strip()):
+            sys.exit("Each fix needs change, moves (one sub-score), and to (1 to 7).")
+        key = fix["moves"]
+        if judge["subscores"].get(key) is None:
+            sys.exit(f"Cannot change {key} without its original score.")
+        if "from" in fix and score_value(key, fix["from"]) != judge["subscores"][key]:
+            sys.exit(f"Original score for {key} differs from fixes[].from. Update the proposed edit.")
+        yield {"change": fix["change"].strip(), "moves": key, "to": score_value(key, fix.get("to"))}
 
 
 def apply_sets(judges, sets):
@@ -953,8 +1144,14 @@ def apply_sets(judges, sets):
                 ctx = j.get("context") or {}
                 ctx[k] = v
                 ctx["checked"] = True
+                ctx["sources"] = ["hypothetical --set scenario"]
                 j["context"] = ctx
     return alt
+
+
+def unseen_score(dist, value):
+    below = sum(x < value for x in dist) + 0.5 * sum(x == value for x in dist)
+    return phinv((below + 0.5) / (len(dist) + 1))
 
 
 def stacked_signal(stack, raw_z, externals):
@@ -965,13 +1162,12 @@ def stacked_signal(stack, raw_z, externals):
     for name in stack["signals"]:
         dist = stack["dists"][name]
         v = raw_z if name == "judge" else externals[name]
-        below = sum(1 for x in dist if x < v) + 0.5 * sum(1 for x in dist if x == v)
-        comps.append(phinv((below + 0.5) / (len(dist) + 1)))
+        comps.append(unseen_score(dist, v))
     return float(np.dot(stack["coef"], comps))
 
 
 def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, externals, multiples, sets,
-                 prev_reasons=None):
+                 prev_reasons=None, goal=None, edits=None):
     cfg = TARGETS[target]
     kind = cfg["kind"]
     try:
@@ -1016,22 +1212,29 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
         mults = multiples if kind == "count" else []
     else:
         marg, base_lat, n_hist, mults = Marginal([], kind), None, 0, []
-    fc = make_forecast(z_used, r, marg, base_lat, kind, mults)
-    fc_alt = make_forecast(final_z(alt)[0], r, marg, base_lat, kind, mults) if alt else None
+    def forecast_at(z):
+        result = make_forecast(z, r, marg, base_lat, kind, mults, goal if target == "views" else None)
+        if not tprof:
+            for field in ("p", "base", "thresholds"):
+                result[field] = {}
+        return result
+
+    fc = forecast_at(z_used)
+    fc_alt = forecast_at(final_z(alt)[0]) if alt else None
     level, reasons = confidence_label(n_hist, n_obs, r, signal, blind)
     entry = {
         "id": f"{video_id}:{target}:{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%S}",
         "kind_of_forecast": "prepost", "video_id": video_id, "target": target, "kind": kind,
         "created_at": now_iso(), "signal": signal, "z_used": round(z_used, 4), "r_used": round(r, 4),
-        "r_source": r_source, "p": {k: round(v, 4) for k, v in fc["p"].items()},
-        "base": {k: round(v, 4) for k, v in fc["base"].items()},
+        "r_source": r_source, "p": fc["p"], "base": fc["base"],
         "quantiles": fc["quantiles"], "thresholds": fc["thresholds"],
         "expected_percentile": round(fc["expected_percentile"], 4),
         "latent_baseline": base_lat, "baseline": tprof["baseline"] if tprof else None, "n_history": n_hist,
         "confidence": level, "confidence_reasons": reasons, "resolved": False,
+        "version": VERSION, "goal_views": goal if target == "views" else None,
     }
     if sets:
-        entry["what_if"] = {"changes": sets, "p": {k: round(v, 4) for k, v in fc_alt["p"].items()},
+        entry["what_if"] = {"changes": sets, "p": fc_alt["p"],
                             "quantiles": fc_alt["quantiles"]}
 
     print(f"{'WHAT-IF ' if sets else 'FORECAST'}  {target}  video: {video_id}" + (f"  changes: {sets}" if sets else ""))
@@ -1042,11 +1245,17 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
     for note in notes:
         print(f"  {note}")
     print(f"  reliability used: r={r:.2f}  [{r_source}]")
-    print(f"  after regression to the mean: expected near the {ordinal(fc['expected_percentile'])} percentile "
-          "of this account's posts")
+    if tprof:
+        print(f"  after regression to the mean: expected near the {ordinal(fc['expected_percentile'])} percentile "
+              "of this account's posts")
+    else:
+        print(f"  rough model percentile: {ordinal(fc['expected_percentile'])} (general reference only)")
     print()
-    labels = [("beats the current baseline", "above_baseline"), ("lands in this account's top quarter", "top_quartile")]
-    labels += [(f"reaches {k:g}x the baseline or more", f"x{k:g}") for k in mults if f"x{k:g}" in fc["p"]]
+    labels = [("beats the current baseline", "above_baseline"),
+              ("lands in this account's top quarter", "top_quartile")] if tprof else []
+    labels += [(event_label(k), k) for k in fc["thresholds"].get("counts", {})]
+    if tprof and kind == "count" and not tprof["baseline"]:
+        print("  The baseline is zero. Multiples are undefined, so use an absolute view goal.")
     for label, key in labels:
         if sets:
             print(f"  P({label}) = {pct(fc['p'][key])} -> {pct(fc_alt['p'][key])} with the change"
@@ -1061,7 +1270,24 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
         print(f"  likely range (80%): {fmt_est(q['p10'], kind)} to {fmt_est(q['p90'], kind)} {cfg['unit']}, "
               f"median {fmt_est(q['p50'], kind)}  (baseline {fmt_num(tprof['baseline'], kind)})")
     else:
-        print(f"  no baseline for {target} yet, so no numbers or ranges: give the last 10-30 results with `profile`")
+        print(f"  no baseline for {target} yet. No account odds or ranges. Give 10-30 settled results with `profile`.")
+    if edits and tprof:
+        event = f"views_ge_{goal}" if goal and target == "views" else "above_baseline"
+        label = event_label(event) if event != "above_baseline" else "beats baseline"
+        scenarios = []
+        for edit in edits:
+            key = edit["moves"]
+            revised = apply_sets(judges, {key: edit["to"]})
+            change = judge_signal(revised, target, data=data, video_id=video_id)
+            revised_p = forecast_at(final_z(change)[0])["p"][event]
+            scenarios.append(dict(edit, event=event, original_score=signal["subscores"][key],
+                                  p=revised_p, delta_pp=round(100 * (revised_p - fc["p"][event]), 2)))
+        scenarios.sort(key=lambda s: -s["delta_pp"])
+        entry["edits"] = scenarios
+        print(f"  EDITS  P({label}), one change at a time. Hypothetical estimates, do not add them together.")
+        for s in scenarios:
+            print(f"    {s['delta_pp']:+.1f} percentage points ({fc['p'][event]:.1%} -> {s['p']:.1%})  "
+                  f"{s['moves']} {s['original_score']:g} -> {s['to']:g}  {s['change']}")
     if reasons == prev_reasons:
         print(f"\n  confidence: {level.upper()} (same reasons as above)")
     else:
@@ -1072,31 +1298,43 @@ def forecast_one(data, target, judges, alt_judges, video_id, prof, cal, external
 def cmd_forecast(args):
     data = data_dir(args)
     judges = load_judges(args.judge)
-    targets = [t.strip() for t in args.target.split(",") if t.strip()]
+    targets = list(dict.fromkeys(t.strip() for t in args.target.split(",") if t.strip()))
+    if args.goal and "views" not in targets:
+        sys.exit("--goal is an absolute view count. Include views in --target.")
     for t in targets:
         if t not in TARGETS:
             sys.exit(f"Unknown target '{t}'. Choose from: {', '.join(TARGETS)}")
     sets = parse_sets(args.set)
+    edits = list(proposed_edits(judges[0])) if args.edits else []
     alt = apply_sets(judges, sets) if sets else None
     video_id = args.video_id or judges[0].get("video_id") or f"video-{dt.datetime.now():%Y%m%d-%H%M%S}"
+    check_id(video_id)
     prof = read_json(data / "profile.json") or {}
+    platforms = {platform_key(p) for p in [prof.get("platform")] + [j.get("platform") for j in judges] if p}
+    if len(platforms) > 1:
+        sys.exit("The judgment and profile refer to different platforms. Choose the matching --data folder.")
+    if not (sets or edits or args.no_log):
+        for name in ("history.csv", "snapshots.csv"):
+            path = data / name
+            if path.exists() and any(row["video_id"] == video_id for row in read_csv(path)[0]):
+                sys.exit("This post already has results. Use nowcast, or --no-log for a retrospective preview.")
     cal = load_calibration(data)
     externals = {}
     for item in args.external or []:
         name, _, val = item.partition("=")
         externals[name.strip()] = parse_num(val)
-    multiples = [float(x) for x in str(args.multiples).split(",") if x.strip()]
+    multiples = parse_multiples(args.multiples)
     entries = []
     for i, target in enumerate(targets):
         if i:
             print()
         entry = forecast_one(data, target, judges, alt, video_id, prof, cal, externals, multiples, sets,
-                             entries[-1]["confidence_reasons"] if entries else None)
+                             entries[-1]["confidence_reasons"] if entries else None, args.goal, edits)
         if entry:
             entries.append(entry)
     if not entries:
         sys.exit(1)
-    if sets:
+    if sets or edits:
         print("\n  what-if only, nothing logged. The change in odds is the judge's estimate of the edit, "
               "not a measured effect.")
     elif not args.no_log:
@@ -1123,7 +1361,7 @@ def cmd_library_add(args):
     if args.views is not None:
         tprof = prof.get("targets", {}).get("views")
         v = parse_num(args.views)
-        if not tprof or v is None:
+        if not tprof or v is None or v < 0:
             sys.exit("--views needs a number and a views baseline (run `profile` first).")
         outcome["views"] = {"value": v, "rp": to_latent(v, "count") - tprof["median_latent_all"]}
     if not outcome:
@@ -1206,21 +1444,41 @@ def cmd_rank(args):
     spec = read_json(args.pairs)
     if not spec:
         sys.exit(f"Pairs file not found: {args.pairs}")
-    items, comps = spec["items"], spec["comparisons"]
+    if not isinstance(spec, dict):
+        sys.exit("Provide an object with items and comparisons.")
+    items, comps = spec.get("items"), spec.get("comparisons")
+    if (not isinstance(items, list) or len(items) < 2
+            or any(not isinstance(i, str) or not i.strip() or i == "tie" for i in items)
+            or len(set(items)) != len(items)):
+        sys.exit("Provide at least two unique, nonempty variant names. The word 'tie' is reserved.")
+    if not isinstance(comps, list) or not comps:
+        sys.exit("Compare each pair in both orders before ranking.")
+    orders = set()
     for c in comps:
-        if c["a"] not in items or c["b"] not in items:
-            sys.exit(f"comparison refers to an unknown item: {c}")
+        if not isinstance(c, dict) or c.get("a") not in items or c.get("b") not in items or c["a"] == c["b"]:
+            sys.exit(f"Compare two different known variants: {c}")
+        if "winner" not in c or c["winner"] not in (c["a"], c["b"], None, "tie"):
+            sys.exit(f"Invalid winner. Use one of the two variants or null for a tie: {c}")
+        if c["winner"] in (None, "tie"):
+            c["winner"] = None
+            c["margin"] = 0
+        elif type(c.get("margin")) is not int or c["margin"] not in (1, 2, 3):
+            sys.exit(f"Choose a margin of 1, 2 or 3 for each winner: {c}")
+        orders.add((c["a"], c["b"]))
+    missing = [(a, b) for a in items for b in items if a != b and (a, b) not in orders]
+    if missing:
+        sys.exit(f"Compare every pair in both orders. Missing comparisons: {missing[:8]}")
     p = bradley_terry(items, comps)
     order = sorted(range(len(items)), key=lambda i: -p[i])
     cal = load_calibration(data_dir(args, create=False)) if args.data else {"targets": {}}
     r, r_source, _ = reliability(cal, args.target)
-    seen, inconsistent = {}, 0
+    seen = {}
     for c in comps:
         key = tuple(sorted((c["a"], c["b"])))
         w = c.get("winner")
-        if key in seen and w and seen[key] and seen[key] != w:
-            inconsistent += 1
-        seen.setdefault(key, w)
+        if w is not None:
+            seen.setdefault(key, set()).add(w)
+    inconsistent = sum(len(winners) > 1 for winners in seen.values())
 
     def p_true(i, j):                           # judge preference -> probability the outcome agrees
         pj = clip(p[i] / (p[i] + p[j]), 0.02, 0.98)
@@ -1235,8 +1493,12 @@ def cmd_rank(args):
         pt = p_true(top, second)
         shown = round(100 * pt)                  # the verdict follows the rounded figure that is printed
         verdict = "clear pick" if shown >= 65 else ("lean" if shown >= 55 else "toss-up")
-        print(f"\n  {items[top]} over {items[second]}: judge preference {pct(pj)}, "
-              f"calibrated chance it actually outperforms {shown}% -> {verdict}")
+        if math.isclose(pj, .5, abs_tol=1e-9):
+            print(f"\n  {items[top]} and {items[second]} are tied. 50% -> toss-up")
+        else:
+            print(f"\n  {items[top]} over {items[second]}: judge preference {pct(pj)}, "
+                  f"model chance it outperforms {shown}% -> {verdict}")
+        print("  This estimate borrows single-video reliability. No paired audience test was run.")
         if verdict == "lean":
             print("  Treat this as a lean, not a result. If both can be tested with real viewers, test both.")
         elif verdict == "toss-up":
@@ -1244,7 +1506,7 @@ def cmd_rank(args):
     if inconsistent:
         print(f"  NOTE {inconsistent} pair(s) flipped winner when the order was swapped: the judge is unsure there.")
     result = {"ranking": [items[i] for i in order], "strength": {items[i]: float(p[i]) for i in order},
-              "r_used": r, "inconsistent_pairs": inconsistent}
+              "r_used": r, "r_source": r_source, "inconsistent_pairs": inconsistent}
     if len(order) > 1:
         result["p_top_beats_second"] = float(p_true(order[0], order[1]))
         result["verdict"] = verdict
@@ -1256,13 +1518,33 @@ SNAP_FIELDS = ["video_id", "recorded_at", "age_min", "views", "likes", "comments
                "completion_rate", "avg_watch_s"]
 
 
+def read_snapshots(data):
+    """Keep the last correction for each age, including in older append-only exports."""
+    path = data / "snapshots.csv"
+    latest = {}
+    for row in read_csv(path)[0] if path.exists() else []:
+        age, views = parse_num(row.get("age_min")), parse_num(row.get("views"))
+        if age and age > 0 and views is not None and views >= 0:
+            latest[row["video_id"], age] = row
+    return list(latest.values())
+
+
 def cmd_snapshot(args):
     data = data_dir(args)
     path = data / "snapshots.csv"
-    rows = read_csv(path)[0] if path.exists() else []
-    rows.append({"video_id": args.video_id, "recorded_at": now_iso(), "age_min": args.age_min,
-                 "views": args.views, "likes": args.likes, "comments": args.comments, "shares": args.shares,
-                 "saves": args.saves, "completion_rate": args.completion_rate, "avg_watch_s": args.avg_watch_s})
+    if not math.isfinite(args.age_min) or args.age_min <= 0:
+        sys.exit("Use a positive age in minutes.")
+    rows = read_snapshots(data)
+    existing = next((r for r in rows if r["video_id"] == args.video_id
+                     and parse_num(r["age_min"]) == args.age_min), None)
+    row = dict(existing or {})
+    row.update({k: getattr(args, k) for k in SNAP_FIELDS if getattr(args, k, None) is not None})
+    row["recorded_at"] = now_iso()
+    check_metrics(row)
+    if existing is None:
+        rows.append(row)
+    else:
+        existing.update(row)
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=SNAP_FIELDS, extrasaction="ignore")
         w.writeheader()
@@ -1298,7 +1580,7 @@ def loglog_predict(fit, x0):
 def cmd_nowcast(args):
     data = data_dir(args)
     target = "views"
-    snaps = read_csv(data / "snapshots.csv")[0] if (data / "snapshots.csv").exists() else []
+    snaps = read_snapshots(data)
     mine = [x for x in snaps if x["video_id"] == args.video_id and parse_num(x.get("views")) is not None]
     if not mine:
         sys.exit(f"No snapshot for {args.video_id}. Log one first: "
@@ -1307,10 +1589,12 @@ def cmd_nowcast(args):
     age, v = parse_num(cur["age_min"]), parse_num(cur["views"])
     prof = read_json(data / "profile.json") or {}
     rows = read_csv(data / "history.csv")[0] if (data / "history.csv").exists() else []
-    done = [r for r in mature_rows(rows, prof.get("min_age_days", 7.0)) if r.get("video_id") != args.video_id]
+    done = mature_rows(rows, prof.get("min_age_days", 7.0))
+    if any(r["video_id"] == args.video_id and get_target(r, "views") is not None for r in done):
+        sys.exit("This post already has a final view count. Use scoreboard to inspect resolved forecasts.")
     finals = {r["video_id"]: parse_num(r.get("views")) for r in done}
     comps = []
-    for vid in {x["video_id"] for x in snaps} - {args.video_id}:
+    for vid in sorted({x["video_id"] for x in snaps} - {args.video_id}):
         final = finals.get(vid)
         if final is None:
             continue
@@ -1324,16 +1608,29 @@ def cmd_nowcast(args):
         if final >= early:
             comps.append((early, final))
     tprof = prof.get("targets", {}).get(target)
+    predictions = read_jsonl(data / "predictions.jsonl")
+    prior = next((p for p in reversed(predictions) if p.get("video_id") == args.video_id
+                  and p.get("target") == target and p.get("kind_of_forecast") == "prepost"), None)
+    if prior and prior.get("latent_baseline") is not None:
+        tprof = {"baseline": from_latent(prior["latent_baseline"], "count"),
+                 "baseline_latent": prior["latent_baseline"]}
+    goal = args.goal or (prior or {}).get("goal_views")
+    multiples = parse_multiples(args.multiples)
     print(f"NOWCAST  {args.video_id}: {fmt_num(v)} views at {age:g} min")
     known = sorted(f for f in finals.values() if f is not None)
     ahead = sum(1 for f in known if f < v) / len(known) if len(known) >= 5 else 0
     if ahead > 0:
         print(f"  already above the final count of {pct(ahead)} of this account's finished posts")
-    if tprof and v >= tprof["baseline"]:
+    if tprof and v > tprof["baseline"]:
         print(f"  it has passed the baseline ({fmt_num(tprof['baseline'])}): 'beats the baseline' is settled")
+    if goal and v >= goal:
+        print(f"  Goal of {goal:,} views already reached.")
     if len(comps) >= 3:
-        pace = v / statistics.median([c[0] for c in comps])
-        print(f"  pace: {pace:.2f}x this account's usual views at this age (from {len(comps)} past videos)")
+        usual = statistics.median([c[0] for c in comps])
+        if usual:
+            print(f"  pace: {v / usual:.2f}x this account's usual views at this age (from {len(comps)} past videos)")
+        else:
+            print("  pace: the median at this age is zero, so a multiple is undefined.")
     if len(comps) < 5:
         print(f"  Not enough history to turn early views into a final number yet: {len(comps)} past video(s) have "
               f"both a snapshot near {age:g} min and a final count (5+ needed).")
@@ -1345,11 +1642,8 @@ def cmd_nowcast(args):
     df = fit["df"]
     note = f"early-signal model: n={fit['n']}, slope {fit['b']:.2f}, typical miss x/÷{10 ** fit['s']:.2f}"
     m, sd = m1, s1
-    preds = [p for p in read_jsonl(data / "predictions.jsonl")
-             if p.get("video_id") == args.video_id and p.get("target") == target
-             and p.get("kind_of_forecast") == "prepost" and (p.get("quantiles") or {}).get("p50")]
-    if preds:
-        q = preds[-1]["quantiles"]
+    if prior and (prior.get("quantiles") or {}).get("p50") is not None:
+        q = prior["quantiles"]
         m0 = math.log10(q["p50"] + 1)
         s0 = max((math.log10(q["p90"] + 1) - math.log10(q["p10"] + 1)) / 2.563, 0.05)
         w0, w1 = 1 / s0 ** 2, 1 / s1 ** 2
@@ -1363,15 +1657,17 @@ def cmd_nowcast(args):
              "kind_of_forecast": "nowcast", "video_id": args.video_id, "target": target, "kind": "count",
              "created_at": now_iso(), "age_min": age, "views_at_age": v, "quantiles": quant, "resolved": False,
              "latent_baseline": tprof["baseline_latent"] if tprof else None, "n_comparables": len(comps)}
-    if tprof:
-        base = tprof["baseline"]
-        entry["p"] = {}
-        for k in [float(x) for x in str(args.multiples).split(",") if x.strip()]:
-            pk = 1.0 if v >= k * base else 1 - t_cdf((math.log10(k * base + 1) - m) / sd, df)
-            entry["p"][f"x{k:g}"] = pk
-            print(f"  P(finishes at {k:g}x baseline or more, i.e. >= {fmt_num(k * base)}) = {pct(pk)}")
-    with open(data / "predictions.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    base = tprof["baseline"] if tprof else None
+    events = count_events(base, multiples, goal)
+    entry.update(version=VERSION, p={}, thresholds={"counts": events}, baseline=base, goal_views=goal)
+    for key, threshold in events.items():
+        pk = 1.0 if v >= threshold else 1 - t_cdf((math.log10(threshold + 1) - m) / sd, df)
+        entry["p"][key] = pk
+        label = f"finishes at {key[1:]}x baseline or more, i.e. >= {fmt_num(threshold)}" if key.startswith("x") else event_label(key)
+        print(f"  P({label}) = {pct(pk)}")
+    predictions = [p for p in predictions if not (p.get("kind_of_forecast") == "nowcast"
+                   and p.get("video_id") == args.video_id and p.get("age_min") == age and not p.get("resolved"))]
+    write_jsonl(data / "predictions.jsonl", predictions + [entry])
     rate_readout(cur, done)
 
 
@@ -1406,14 +1702,20 @@ def cmd_resolve(args):
                 "duration_s", "platform", "posted_at"):
         val = getattr(args, key)
         if val is not None:
+            if key not in ("platform", "posted_at") and str(val).strip().lower() in ("", "-", "n/a", "na", "none", "null", "nan"):
+                sys.exit(f"Missing final {key}. Omit the option for an unknown result.")
             row[key] = val
     if all(get_target(row, t) is None for t in TARGETS):
         sys.exit("Give at least one final number, e.g. --views 12000")
     row["source"] = "resolve"                   # a resolved post is final, whatever its age
-    save_history(hist_path, rows)
     old = read_json(data / "profile.json", {}) or {}
+    if args.posted_at and not parse_posted(args.posted_at):
+        sys.exit("Use an ISO date for --posted-at, e.g. 2026-03-19.")
+    platform = validate_history(rows, old.get("platform"))
     window, min_age = old.get("window", 10), old.get("min_age_days", 7.0)
-    write_json(data / "profile.json", build_profile(rows, window, old.get("platform"), min_age))
+    profile = build_profile(rows, window, platform, min_age)
+    save_history(hist_path, rows)
+    write_json(data / "profile.json", profile)
     preds = read_jsonl(data / "predictions.jsonl")
     scored = []
     for p in preds:
@@ -1422,19 +1724,25 @@ def cmd_resolve(args):
         val = get_target(row, p["target"])
         if val is None:
             continue
-        actual = {"value": val, "resolved_at": now_iso()}
+        actual = {"value": val, "resolved_at": now_iso(), "hits": {}}
+        thresholds = p.get("thresholds") or {}
+        for key, threshold in thresholds.get("counts", {}).items():
+            actual["hits"][key] = val >= threshold
         q = p.get("quantiles") or {}
         if q.get("p10") is not None:
             actual["inside_80"] = bool(q["p10"] <= val <= q["p90"])
         if p.get("latent_baseline") is not None:
             rp = to_latent(val, p["kind"]) - p["latent_baseline"]
             actual["rp"] = rp
-            actual["hits"] = {"above_baseline": rp > 0}
-            if p.get("thresholds"):
-                actual["hits"]["top_quartile"] = rp >= p["thresholds"]["top_quartile_rp"]
+            actual["hits"]["above_baseline"] = rp > 0
+            if "top_quartile_rp" in thresholds:
+                actual["hits"]["top_quartile"] = rp >= thresholds["top_quartile_rp"]
+            # v0.1 saved the baseline but no count thresholds. Score the advertised raw multiple.
             for key in (p.get("p") or {}):
-                if key.startswith("x"):
-                    actual["hits"][key] = rp >= math.log10(float(key[1:]))
+                if key.startswith("x") and key not in actual["hits"]:
+                    base = from_latent(p["latent_baseline"], p["kind"])
+                    if base > 0:
+                        actual["hits"][key] = val >= snap_roundoff(base * float(key[1:]))
         p["actual"], p["resolved"] = actual, True
         scored.append(p)
     write_jsonl(data / "predictions.jsonl", preds)
@@ -1449,16 +1757,24 @@ def cmd_resolve(args):
         inside = {True: "inside", False: "outside", None: "n/a"}[a.get("inside_80")]
         line = f"  {p['kind_of_forecast']:8s} {p['target']}: actual {fmt_num(a['value'], p['kind'])}"
         if "rp" in a and p["kind"] != "rate01":
-            line += f" = {10 ** a['rp']:.2f}x the baseline at forecast time"
+            base = from_latent(p["latent_baseline"], p["kind"])
+            if base > 0:
+                line += f" = {a['value'] / base:.2f}x the baseline at forecast time"
         print(line + f"; the 80% range was {inside}")
+        if a["hits"]:
+            print("    " + ", ".join(f"{key}: {'hit' if hit else 'miss'}" for key, hit in a["hits"].items()))
     print(f"  Run `vforecast.py scoreboard --data {data}` to update accuracy and reliability.")
 
 
 def score_block(z, rp, label):
     rho = spearman(z, rp)
+    if math.isnan(rho):
+        print(f"  {label}: rank correlation unavailable (constant signal or outcome), n={len(z)}")
+        return rho
     lo, hi = bootstrap_ci(z, rp)
     acc = pairwise_accuracy(z, rp)
-    print(f"  {label}: rank correlation {rho:+.2f}  (95% CI {lo:+.2f} to {hi:+.2f}), "
+    interval = f"95% CI {lo:+.2f} to {hi:+.2f}" if math.isfinite(lo) else "95% CI unavailable"
+    print(f"  {label}: rank correlation {rho:+.2f}  ({interval}), "
           f"pairwise accuracy {pct(acc) if not math.isnan(acc) else 'n/a'}, n={len(z)}")
     return rho
 
@@ -1488,6 +1804,7 @@ def cmd_scoreboard(args):
         keys = {k for p in entries for k in p.get("p", {})}
         ordered = [k for k in ("above_baseline", "top_quartile") if k in keys]
         ordered += sorted((k for k in keys if k.startswith("x")), key=lambda k: float(k[1:]))
+        ordered += sorted(k for k in keys if k.startswith("views_ge_"))
         names = {"above_baseline": "beats baseline", "top_quartile": "top quarter"}
         for key in ordered:
             pairs = [(p["p"][key], p["actual"]["hits"].get(key), p["base"][key]) for p in entries
@@ -1495,15 +1812,16 @@ def cmd_scoreboard(args):
             if len(pairs) < 5:
                 continue
             happened = sum(float(b) for _, b, _ in pairs)
-            line = (f"  P({names.get(key, '>=' + key[1:] + 'x')}): forecast avg "
+            label = names[key] if key in names else event_label(key)
+            line = (f"  P({label}): n={len(pairs)}, forecast avg "
                     f"{pct(sum(a for a, _, _ in pairs) / len(pairs))}, happened {pct(happened / len(pairs))}")
-            if 0 < happened < len(pairs):
-                brier = sum((a - float(b)) ** 2 for a, b, _ in pairs) / len(pairs)
-                ref = sum((c - float(b)) ** 2 for _, b, c in pairs) / len(pairs)
-                line += (f"; Brier {brier:.3f} vs {ref:.3f} for the base rate "
-                         f"(skill {1 - brier / ref:+.2f}, above 0 beats quoting the base rate)")
-            else:
-                line += "; it never happened yet, so it cannot be scored" if happened == 0 else "; it always happened"
+            brier = sum((a - float(b)) ** 2 for a, b, _ in pairs) / len(pairs)
+            ref = sum((c - float(b)) ** 2 for _, b, c in pairs) / len(pairs)
+            line += f"; Brier {brier:.4f} vs {ref:.4f} for the base rate"
+            if ref > 0:
+                line += f" (skill {1 - brier / ref:+.2f}, above 0 beats quoting the base rate)"
+            if happened in (0, len(pairs)):
+                line += " (only one outcome observed, interpret cautiously)"
             print(line)
         cov = [p["actual"]["inside_80"] for p in entries if p["actual"].get("inside_80") is not None]
         if cov:
@@ -1512,38 +1830,64 @@ def cmd_scoreboard(args):
         third = max(1, len(z) // 3)
         top = statistics.median([rp[i] for i in order[:third]])
         rest = statistics.median([rp[i] for i in order[third:]]) if len(z) > third else float("nan")
-        if entries[0]["kind"] != "rate01":
+        if entries[0]["kind"] != "rate01" and math.isfinite(rho):
             print(f"  top third by forecast finished at a median {10 ** top:.2f}x baseline vs {10 ** rest:.2f}x for the rest")
         if not math.isnan(rho):
             cal.setdefault("targets", {}).setdefault(target, {})["live"] = {"r": round(rho, 4), "n": len(entries),
                                                                             "updated_at": now_iso()}
+        else:
+            cal.get("targets", {}).get(target, {}).pop("live", None)
         r, src, _ = reliability(cal, target)
         print(f"  reliability now in use: r={r:.2f}  [{src}]")
         if len(entries) < 15:
             print(f"  NOTE n={len(entries)}: a first read only. The interval above is the honest summary.")
-    now = [p for p in preds if p.get("kind_of_forecast") == "nowcast" and p.get("resolved")]
+    now = list({(p["video_id"], p.get("age_min")): p for p in preds
+                if p.get("kind_of_forecast") == "nowcast" and p.get("resolved")}.values())
     if now:
         any_target = True
         cov = [p["actual"]["inside_80"] for p in now if p["actual"].get("inside_80") is not None]
         err = [abs(math.log10((p["actual"]["value"] + 1) / (p["quantiles"]["p50"] + 1))) for p in now]
         print(f"NOWCASTS  {len(now)} resolved: 80% ranges held {pct(sum(cov) / len(cov)) if cov else 'n/a'}; "
               f"typical miss x/÷{10 ** statistics.median(err):.2f}")
+        print(f"  {len({p['video_id'] for p in now})} unique posts. Checkpoints for one post are related.")
+        for age in sorted({p["age_min"] for p in now}):
+            batch = [p for p in now if p["age_min"] == age]
+            coverage = [p["actual"]["inside_80"] for p in batch if "inside_80" in p["actual"]]
+            if coverage:
+                print(f"  {age:g} min: n={len(coverage)}, 80% ranges held {pct(sum(coverage) / len(coverage))}")
     if not any_target:
         print("SCOREBOARD  nothing resolved yet. Forecast, post, then `resolve` with the final numbers.")
     write_json(data / "calibration.json", cal)
 
 
+def backtest_data(data, target):
+    """Reconstruct comparable results, excluding posts already used for live scoring."""
+    prof = read_json(data / "profile.json", {}) or {}
+    lag = prof.get("min_age_days", 7.0)
+    window = prof.get("window", 10)
+    rows = read_csv(data / "history.csv")[0] if (data / "history.csv").exists() else []
+    validate_history(rows, prof.get("platform"))
+    rows = mature_rows(rows, lag)
+    if any(not parse_posted(r.get("posted_at")) for r in rows):
+        print("  NOTE undated posts use file order. Their settlement dates cannot be verified.")
+    _, _, _, rp = history_rp(rows, target, window, lag)
+    live = {p["video_id"] for p in read_jsonl(data / "predictions.jsonl")
+            if p.get("kind_of_forecast") == "prepost" and p.get("target") == target}
+    eligible = {r["video_id"]: x for r, x in zip(rows, rp) if x is not None and r["video_id"] not in live}
+    signature = json.dumps([target, window, lag, rows, sorted(eligible)], sort_keys=True).encode()
+    return prof, rows, eligible, hashlib.sha256(signature).hexdigest()
+
+
 def cmd_backtest_prepare(args):
     data = data_dir(args)
-    prof = read_json(data / "profile.json", {}) or {}
-    rows = read_csv(data / "history.csv")[0] if (data / "history.csv").exists() else []
-    rows = mature_rows(rows, prof.get("min_age_days", 7.0))
-    _, _, _, rp = history_rp(rows, args.target, prof.get("window", 10))
-    pool = [r for r, x in zip(rows, rp) if x is not None and r.get("video_path")
-            and Path(r["video_path"]).expanduser().exists()]
+    prof, rows, eligible, signature = backtest_data(data, args.target)
+    if args.max < 5:
+        sys.exit("Backtesting requires --max of at least 5.")
+    pool = [r for r in rows if r["video_id"] in eligible and r.get("video_path")
+            and Path(r["video_path"]).expanduser().is_file()]
     if len(pool) < 5:
-        sys.exit(f"Backtest needs past videos on disk: {len(pool)} history rows have an existing video_path and a "
-                 f"known {args.target} (5+ needed, 30+ for a meaningful result).")
+        sys.exit(f"Only {len(pool)} eligible videos. Need 5+ with video_path, known {args.target}, "
+                 "two earlier settled results and no live forecast. Aim for 30+ eligible videos.")
     rng = random.Random(args.seed)
     rng.shuffle(pool)
     pool = pool[:args.max]
@@ -1554,10 +1898,15 @@ def cmd_backtest_prepare(args):
         queue.append({"anon_id": anon, "video_path": r["video_path"], "platform": r.get("platform") or prof.get("platform"),
                       "caption": r.get("caption", ""), "duration_s": r.get("duration_s", "")})
     blind = data / "blind"
+    old = read_json(blind / "key.json", {})
+    if (old.get("key") != key or old.get("signature") != signature) and any((blind / "judgments").glob("*.json")):
+        archive = data / f"blind-archive-{dt.datetime.now():%Y%m%d-%H%M%S-%f}"
+        blind.rename(archive)
+        print(f"  Changed queue. Previous judgments preserved in {archive}.")
     (blind / "judgments").mkdir(parents=True, exist_ok=True)
     write_json(blind / "queue.json", queue)
     write_json(blind / "key.json", {"WARNING": "outcome key - the judge must not read this file", "key": key,
-                                    "target": args.target})
+                                    "target": args.target, "signature": signature})
     print(f"BACKTEST  {len(queue)} videos queued -> {blind / 'queue.json'}")
     print("  Judge each one blind (no metrics, no dates, no key.json, no history.csv), one judge file per video:")
     print(f"    {blind / 'judgments'}/<anon_id>.json   (same format as a normal judge file, no context, no anchors)")
@@ -1567,18 +1916,21 @@ def cmd_backtest_prepare(args):
 
 
 def fit_stack(x, y, lam=5.0):
+    """Fit rank-based ridge regression. Relearn all ranks inside each training fold."""
     n, k = x.shape
 
     def solve(xm, ym):
-        return np.linalg.solve(xm.T @ xm + lam * np.eye(k), xm.T @ ym)
+        scores = np.column_stack([normal_scores(col) for col in xm.T])
+        return np.linalg.solve(scores.T @ scores + lam * np.eye(k), scores.T @ normal_scores(ym))
 
     coef = solve(x, y)
     loo = np.empty(n)
     for i in range(n):
         mask = np.ones(n, bool)
         mask[i] = False
-        loo[i] = x[i] @ solve(x[mask], y[mask])
-    corr = np.corrcoef(x, rowvar=False) if k > 1 else np.ones((1, 1))
+        held = np.array([unseen_score(col[mask], col[i]) for col in x.T])
+        loo[i] = held @ solve(x[mask], y[mask])
+    corr = np.corrcoef([normal_scores(col) for col in x.T]) if k > 1 else np.ones((1, 1))
     scale = math.sqrt(float(coef @ corr @ coef))
     return (coef / scale if scale > 0 else coef), spearman(loo, y)
 
@@ -1590,19 +1942,28 @@ def cmd_backtest_score(args):
     if not keyfile:
         sys.exit("No blind queue found. Run backtest-prepare first.")
     key, target = keyfile["key"], args.target or keyfile.get("target", "views")
-    prof = read_json(data / "profile.json", {}) or {}
-    rows = mature_rows(read_csv(data / "history.csv")[0], prof.get("min_age_days", 7.0))
-    _, _, _, rp = history_rp(rows, target, prof.get("window", 10))
-    rp_by_id = {r["video_id"]: x for r, x in zip(rows, rp)}
+    prof, rows, rp_by_id, signature = backtest_data(data, target)
+    if target != keyfile.get("target", "views") or (keyfile.get("signature") and keyfile["signature"] != signature):
+        sys.exit("Backtest history or target changed. Run backtest-prepare again before scoring.")
+    if not keyfile.get("signature"):
+        print("  NOTE legacy queue. Verify the video mapping and history before applying results.")
     row_by_id = {r["video_id"]: r for r in rows}
-    recs = []
+    recs, seen = [], set()
     for jpath in sorted((blind / "judgments").glob("*.json")):
-        j = read_json(jpath)
+        j = load_judges([jpath])[0]
         anon = j.get("anon_id") or jpath.stem
+        if anon != jpath.stem or anon not in key:
+            sys.exit(f"{jpath}: use the queued anon_id as the filename and judgment ID.")
         vid = key.get(anon)
-        if vid is None or rp_by_id.get(vid) is None or "subscores" not in j:
+        if vid in seen:
+            sys.exit(f"{jpath}: duplicate judgment for one video.")
+        if vid not in rp_by_id:
             continue
-        sig = judge_signal([j], target, data=None, use_context=False, use_anchor=False)
+        seen.add(vid)
+        try:
+            sig = judge_signal([j], target, data=None, use_context=False, use_anchor=False)
+        except ValueError as exc:
+            sys.exit(f"{jpath}: {exc}")
         recs.append({"anon_id": anon, "video_id": vid, "z": sig["z"], "rp": rp_by_id[vid],
                      "subscores": sig["subscores"], "judge": j})
     if len(recs) < 5:
@@ -1614,8 +1975,18 @@ def cmd_backtest_score(args):
     for k in SUBSCORES:
         pairs = [(r["subscores"][k], r["rp"]) for r in recs if k in r["subscores"]]
         if len(pairs) >= 8:
-            print(f"    sub-score {k:16s} rank correlation {spearman([a for a, _ in pairs], [b for _, b in pairs]):+.2f}")
-    compare = [c.strip() for c in (args.compare or "").split(",") if c.strip()]
+            corr = spearman([a for a, _ in pairs], [b for _, b in pairs])
+            if math.isfinite(corr):
+                print(f"    sub-score {k:16s} rank correlation {corr:+.2f}")
+    stack_cols = list(dict.fromkeys(c.strip() for c in (args.stack or "").split(",") if c.strip()))
+    if stack_cols and not args.apply:
+        sys.exit("Use --apply to fit and save a stack.")
+    compare = list(dict.fromkeys([c.strip() for c in (args.compare or "").split(",") if c.strip()] + stack_cols))
+    for col in compare:
+        if col.lower() in set(CANON + list(TARGETS) + ["judge", "relative_performance", "judge_z"]):
+            sys.exit(f"{col}: supply a separate pre-post predictor column, never the observed outcome.")
+        if col not in rows[0]:
+            sys.exit(f"Unknown predictor column: {col}.")
     ext = {}
     for col in compare:
         vals = [parse_num(row_by_id[r["video_id"]].get(col)) for r in recs]
@@ -1624,7 +1995,12 @@ def cmd_backtest_score(args):
             print(f"  {col}: only {len(have)} rows have a value; skipped")
             continue
         cz, cy, mz = [v for v, _ in have], [r["rp"] for _, r in have], [r["z"] for _, r in have]
-        score_block(cz, cy, f"{col}")
+        same_rho = score_block(mz, cy, "this skill (matched sample)") if len(have) != len(recs) else rho
+        their_rho = score_block(cz, cy, col)
+        ext[col] = vals
+        if not math.isfinite(same_rho - their_rho):
+            print("    No comparison possible with a constant score or outcome.")
+            continue
         rng = np.random.default_rng(777)
         a, b, c = np.array(mz), np.array(cz), np.array(cy)
         diffs = []
@@ -1633,13 +2009,17 @@ def cmd_backtest_score(args):
             d = spearman(a[idx], c[idx]) - spearman(b[idx], c[idx])
             if not math.isnan(d):
                 diffs.append(d)
-        if diffs:
-            print(f"    on the same {len(have)} videos: this skill minus {col} = {np.mean(diffs):+.2f} "
-                  f"(95% CI {np.percentile(diffs, 2.5):+.2f} to {np.percentile(diffs, 97.5):+.2f}); "
-                  f"this skill ranks better in {pct(float(np.mean(np.array(diffs) > 0)))} of resamples")
-        ext[col] = vals
+        if len(diffs) >= 1000:
+            lo, hi = np.percentile(diffs, [2.5, 97.5])
+            verdict = "no clear winner" if lo <= 0 <= hi else ("favors this skill" if lo > 0 else f"favors {col}")
+            print(f"    on the same {len(have)} videos: this skill minus {col} = {same_rho - their_rho:+.2f} "
+                  f"(95% CI {lo:+.2f} to {hi:+.2f}), {verdict}")
+        else:
+            print("    Too few valid resamples for an interval. No clear winner.")
+        if len(have) < 30:
+            print("    First read only. Fewer than 30 matched videos.")
     if len(recs) < 30:
-        print(f"  NOTE n={len(recs)}: differences smaller than the confidence intervals above are noise.")
+        print(f"  NOTE n={len(recs)}: first read only. Report the uncertainty with the ranking.")
     with open(blind / "results.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["anon_id", "video_id", "judge_z", "relative_performance"] + list(ext))
@@ -1650,13 +2030,18 @@ def cmd_backtest_score(args):
         if not math.isnan(rho):
             cal.setdefault("targets", {}).setdefault(target, {})["backtest"] = {"r": round(rho, 4), "n": len(recs),
                                                                                 "updated_at": now_iso()}
-        stack_cols = [c for c in (args.stack or "").split(",") if c.strip() and c.strip() in ext]
+        else:
+            cal.get("targets", {}).get(target, {}).pop("backtest", None)
+        if (cal.get("stack") or {}).get("target") == target:
+            cal.pop("stack")
         if stack_cols:
-            keep = [i for i in range(len(recs)) if all(ext[c][i] is not None for c in stack_cols)]
-            if len(keep) >= 30:
-                cols = [[z[i] for i in keep]] + [[ext[c][i] for i in keep] for c in stack_cols]
-                x = np.column_stack([normal_scores(c) for c in cols])
-                coef, r_loo = fit_stack(x, normal_scores([y[i] for i in keep]))
+            keep = [i for i in range(len(recs)) if all(c in ext and ext[c][i] is not None for c in stack_cols)]
+            cols = [[z[i] for i in keep]] + [[ext[c][i] for i in keep] for c in stack_cols]
+            outcomes = np.array([y[i] for i in keep])
+            r_loo = float("nan")
+            if len(keep) >= 30 and all(len(set(col)) > 1 for col in cols) and np.ptp(outcomes) > 0:
+                coef, r_loo = fit_stack(np.column_stack(cols), outcomes)
+            if math.isfinite(r_loo):
                 cal["stack"] = {"target": target, "signals": ["judge"] + stack_cols, "coef": [float(c) for c in coef],
                                 "r_loo": float(r_loo), "n": len(keep),
                                 "dists": {name: sorted(float(v) for v in col) for name, col in
@@ -1664,12 +2049,14 @@ def cmd_backtest_score(args):
                 print(f"  stacked signal fitted on {len(keep)} videos: weights "
                       + ", ".join(f"{n}={c:+.2f}" for n, c in zip(["judge"] + stack_cols, coef))
                       + f"; leave-one-out rank correlation {r_loo:+.2f}")
+                if r_loo <= spearman(cols[0], outcomes):
+                    print("  Blend did not improve the matched judge ranking. Omit --external for future forecasts.")
             else:
-                print(f"  stacking needs 30+ videos with every signal; have {len(keep)}. Not fitted.")
+                print(f"  Stacking needs 30+ complete videos and varying signals and outcomes. Have {len(keep)}. Not fitted.")
         write_json(data / "calibration.json", cal)
         for rec in recs:                        # blind judgments with known results become the account's library
             write_card(data, rec["video_id"], rec["judge"], rec["subscores"], blind=True,
-                       outcome=card_outcomes(rows, rec["video_id"], prof.get("window", 10)))
+                       outcome=card_outcomes(rows, rec["video_id"], prof.get("window", 10), prof.get("min_age_days", 7.0)))
         r, src, _ = reliability(cal, target)
         print(f"  calibration updated: reliability now r={r:.2f}  [{src}]")
         print(f"  {len(recs)} judged videos added to the library (anchors and own-scale scoring)")
@@ -1685,7 +2072,7 @@ def cmd_export(args):
     n = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(data.rglob("*")):
-            if not path.is_file():
+            if not path.is_file() or path.is_symlink() or path.resolve() == out.resolve():
                 continue
             if not args.with_images and path.suffix.lower() in (".jpg", ".jpeg", ".png", ".mp4", ".mov", ".wav"):
                 continue
@@ -1743,7 +2130,8 @@ def cmd_selftest(args):
                 fc = make_forecast(float(sig[t]), r, marg, base, "count", (2, 3))
                 cover.append(fc["quantiles"]["p10"] <= from_latent(lat[t], "count") <= fc["quantiles"]["p90"])
                 for k in (2, 3):
-                    hits[k].append((fc["p"][f"x{k}"], float(lat[t] - base >= math.log10(k)), fc["base"][f"x{k}"]))
+                    hit = from_latent(lat[t], "count") >= k * from_latent(base, "count")
+                    hits[k].append((fc["p"][f"x{k}"], float(hit), fc["base"][f"x{k}"]))
         out = {"measured": measured, "cover": float(np.mean(cover))}
         for k in (2, 3):
             a = np.array(hits[k])
@@ -1833,8 +2221,11 @@ def build_parser():
     sp.add_argument("--judge", nargs="+", required=True, help="one or more judge JSON files (independent judges are averaged)")
     sp.add_argument("--target", default="views", help=f"one or more, comma-separated, of: {', '.join(TARGETS)}")
     sp.add_argument("--video-id", help="identifier used to log and later resolve this forecast")
-    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
-                    help="what-if: override a sub-score or context score, e.g. --set stop_power=5.5 (not logged)")
+    scenarios = sp.add_mutually_exclusive_group()
+    scenarios.add_argument("--set", action="append", metavar="KEY=VALUE",
+                           help="what-if: override a sub-score or context score, e.g. --set stop_power=5.5 (not logged)")
+    scenarios.add_argument("--edits", action="store_true", help="compare proposed fixes individually (not logged)")
+    sp.add_argument("--goal", type=view_goal, help="also estimate the chance of reaching this many views, e.g. 10K")
     sp.add_argument("--multiples", default="2,3,10", help="breakout thresholds as multiples of baseline")
     sp.add_argument("--external", action="append", help="external signal name=value (used only with a fitted stack)")
     sp.add_argument("--no-log", action="store_true", help="do not write to predictions.jsonl / library")
@@ -1846,23 +2237,25 @@ def build_parser():
     sp.add_argument("--views", help="its final view count, if it is not a row in history.csv")
 
     sp = add("anchors", cmd_anchors, "past videos with known outcomes, for anchored placement")
-    sp.add_argument("--target", default="views")
+    sp.add_argument("--target", default="views", choices=TARGETS)
     sp.add_argument("--k", type=int, default=6)
 
     sp = add("rank", cmd_rank, "rank variants from pairwise judgments")
     sp.add_argument("--pairs", required=True, help="JSON: {items: [...], comparisons: [{a, b, winner, margin}]}")
-    sp.add_argument("--target", default="views")
+    sp.add_argument("--target", default="views", choices=TARGETS)
     sp.add_argument("--out")
 
     sp = add("snapshot", cmd_snapshot, "log early metrics")
     sp.add_argument("--video-id", required=True)
     sp.add_argument("--age-min", type=float, required=True, help="minutes since posting")
-    sp.add_argument("--views", type=float, required=True)
-    for name in ("likes", "comments", "shares", "saves", "completion-rate", "avg-watch-s"):
-        sp.add_argument(f"--{name}", type=float)
+    sp.add_argument("--views", type=nonnegative_number, required=True)
+    for name in ("likes", "comments", "shares", "saves", "avg-watch-s"):
+        sp.add_argument(f"--{name}", type=nonnegative_number)
+    sp.add_argument("--completion-rate", type=rate_number)
 
     sp = add("nowcast", cmd_nowcast, "update the forecast from early metrics")
     sp.add_argument("--video-id", required=True)
+    sp.add_argument("--goal", type=view_goal, help="view goal (default: inherit the pre-post goal)")
     sp.add_argument("--multiples", default="2,3,10")
 
     sp = add("resolve", cmd_resolve, "record a final outcome")
@@ -1875,12 +2268,12 @@ def build_parser():
     sp = add("scoreboard", cmd_scoreboard, "score resolved forecasts and recalibrate")
 
     sp = add("backtest-prepare", cmd_backtest_prepare, "build a blind queue from history videos")
-    sp.add_argument("--target", default="views")
+    sp.add_argument("--target", default="views", choices=TARGETS)
     sp.add_argument("--max", type=int, default=30)
     sp.add_argument("--seed", type=int, default=7)
 
     sp = add("backtest-score", cmd_backtest_score, "score blind judgments against outcomes")
-    sp.add_argument("--target")
+    sp.add_argument("--target", choices=TARGETS)
     sp.add_argument("--compare", help="history columns holding other predictors' scores, comma-separated")
     sp.add_argument("--stack", help="columns from --compare to blend with the judge (needs 30+ videos)")
     sp.add_argument("--apply", action="store_true", help="store the measured reliability in calibration.json")
@@ -1898,6 +2291,8 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
+    if getattr(args, "video_id", None) is not None:
+        check_id(args.video_id)
     args.func(args)
     try:
         sys.stdout.flush()

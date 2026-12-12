@@ -23,3 +23,7 @@ jobs:
         run: pip install numpy pillow
       - name: End-to-end tests
         run: python tests/run_tests.py
+      - name: Regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Verify the Claude download
+        run: python tools/build_skill.py --check

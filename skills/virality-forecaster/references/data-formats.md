@@ -7,6 +7,7 @@
 3. History CSV
 4. Targets
 5. The data folder
+6. View goals, edits and checkpoints
 
 ## 1. Judge file
 
@@ -51,16 +52,16 @@ One JSON file per judged video. Only `subscores` is required; everything else ma
 
 | Field | Notes |
 |---|---|
-| `video_id` | Used to log, resolve and find the video later. Keep it short and stable. |
+| `video_id` | Give each post one stable, unique ID. Avoid slashes, colons, control characters and path components. |
 | `input` | `video` (default), `script` or `storyboard`. Anything but `video` discounts the judgment's reliability. |
 | `description`, `hook_summary` | Stored in the library card so the video can serve as an anchor later. Write them so a judge who has not seen the video can picture it. |
 | `subscores` | 1 to 7, half points allowed, as defined in `rubric.md`. Missing dimensions are skipped and the weights are renormalised. |
 | `reasons` | Evidence per dimension. Not used by the script; used by you in the report. |
-| `context` | `checked: false` (or omitted) means context is treated as neutral and listed as a blind spot. Scores are -2 to +2. |
-| `anchor_percentile` | 0 to 100, or `null`. Only after comparing with the output of `vforecast.py anchors`. |
+| `context` | `checked: false` (or omitted) means context is treated as neutral and listed as a blind spot. Scores are -2 to +2. Nonzero scores require `checked: true` and a nonempty `sources` list. |
+| `anchor_percentile` | 0 to 100, or `null`. Use 1 for the first percentile and 75 for the 75th. Only after comparing with the output of `vforecast.py anchors`. |
 | `flags` | Flag ids from `analysis.json` that you confirmed matter. |
 | `blind_spots` | What you could not perceive. Shown in the confidence note. |
-| `fixes` | Your proposed edits. Not used by the script; price them with `forecast --set`. |
+| `fixes` | Use `forecast --edits` to compare proposed changes. Each fix needs `change`, `moves` and `to`. If included, `from` must match the original score. |
 
 Several judge files passed to `forecast --judge a.json b.json c.json` are averaged per dimension. Use this only for independent judges.
 
@@ -74,7 +75,10 @@ For a blind backtest, add `"anon_id": "b007"` and leave out `context` and `ancho
   "comparisons": [
     {"a": "hook-A", "b": "hook-B", "winner": "hook-B", "margin": 2},
     {"a": "hook-B", "b": "hook-A", "winner": "hook-B", "margin": 1},
-    {"a": "hook-A", "b": "hook-C", "winner": null}
+    {"a": "hook-A", "b": "hook-C", "winner": null},
+    {"a": "hook-C", "b": "hook-A", "winner": null},
+    {"a": "hook-B", "b": "hook-C", "winner": "hook-B", "margin": 1},
+    {"a": "hook-C", "b": "hook-B", "winner": "hook-B", "margin": 1}
   ]
 }
 ```
@@ -83,7 +87,7 @@ For a blind backtest, add `"anon_id": "b007"` and leave out `context` and `ancho
 
 ## 3. History CSV
 
-One row per published post. Any analytics export works; headers are matched case-insensitively against these names:
+Use one row per published post from one account and platform at a consistent horizon. Separate organic from paid results. The parser matches these headers case-insensitively.
 
 | Canonical | Recognised headers |
 |---|---|
@@ -102,19 +106,20 @@ One row per published post. Any analytics export works; headers are matched case
 | `caption` | caption, title, description, video title, post caption |
 | `video_path` | video_path, file, path, video file, filename |
 
-Anything else is carried through untouched, which is how another predictor's score gets in: add a column such as `higgsfield_score`.
+Add a pre-publication predictor score in a separate column such as `higgsfield_score`. Keep filenames, paths and captions free of performance clues. Use absolute local video paths for blind comparisons. Keep at least two older eligible results before the first video you want to score. Rebuilding the queue after the history or mapping changes archives old judgments separately.
 
-Rules:
+For a valid import, follow these conventions.
+
 - Map an unrecognised header with `--map views="Vues de la vidéo"`.
 - Numbers may be written as `12500`, `12,500` or `12.5K`. Rates may be `0.31`, `31` or `31%`.
-- With a date column, rows are sorted by date. Dates that fit two formats (03/04/2026) trigger a warning; fix with `--date-format %m/%d/%Y`.
+- Use ISO timestamps where possible. Timestamps with offsets are converted to UTC. With a recognized date column, rows are sorted by date. Dates that fit two formats (03/04/2026) trigger a warning; fix with `--date-format %m/%d/%Y`.
 - Without a date column, rows are assumed newest first; pass `--order oldest-first` otherwise.
 - Posts younger than 7 days are kept but left out of the baseline, because their numbers are still growing. Change with `--min-age-days`.
 - Rows recorded with `resolve` survive a re-import unless the new file has the same `video_id`. If the new export contains those posts under other ids, re-import with `--drop-resolved`.
 
 ## 4. Targets
 
-Pass one or several to `forecast --target`, comma-separated. A target needs at least 3 history posts with the columns it uses.
+Pass one or several to `forecast --target`, comma-separated. Numeric estimates for a target need at least 3 settled posts with usable values. Positive ratios exclude zero values, so check the printed per-target sample size.
 
 | Target | Meaning | Needs |
 |---|---|---|
@@ -129,6 +134,7 @@ Pass one or several to `forecast --target`, comma-separated. A target needs at l
 Count targets get the "2x / 3x / 10x the baseline" questions. Rates and ratios get "beats the baseline" and "top quarter" only.
 
 ## 5. The data folder
+6. View goals, edits and checkpoints
 
 ```
 virality-data/<account>-<platform>/
@@ -143,4 +149,11 @@ virality-data/<account>-<platform>/
   blind/               backtest queue, key and blind judgments
 ```
 
-Everything is plain text and stays on the machine where it was created. `export` zips the folder without images and video; `import` restores it.
+By default `export` leaves out common media files. The archive can include transcripts, paths, captions and results. Keep it private. Restore it with `import` into an empty account folder.
+
+## 6. View goals, edits and checkpoints
+
+- Use `forecast --goal 10K` for the event `views_ge_10000`. Find its odds in `p`, model base rate in `base`, raw threshold in `thresholds.counts` and outcome after resolution in `actual.hits`. Use a positive whole number. Include `views` among the targets.
+- With `--edits`, read the first judge's fixes and test each proposed score individually across the judges. The `edits` array is sorted by `delta_pp` (percentage points). The event is the view goal or `above_baseline`. Use repeated `--set` to model multiple changes together. Both modes are previews. Only the original forecast belongs in the scoring log.
+- Use `snapshot --age-min 60 --views 1.4K` for a checkpoint. Supplying the same ID and age corrects the count and retains metrics left unspecified. Rerun `nowcast` after a correction. With five or more comparable posts, it inherits the original baseline and goal. Use `nowcast --goal 20K` to specify another goal for that update.
+- When upgrading from 0.1, run `profile --data D` to refresh the distribution from existing history. Past recorded probabilities stay as issued. Re-resolving a legacy record uses the advertised raw multiple and the original stored baseline.

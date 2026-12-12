@@ -106,6 +106,8 @@ Use one row per published post from one account and platform at a consistent hor
 | `caption` | caption, title, description, video title, post caption |
 | `video_path` | video_path, file, path, video file, filename |
 
+A row such as `clip01,2025-01-03,3530,4210` under `video_id,posted_at,views_24h,views` records 3,530 views at 24 hours and 4,210 at the agreed final horizon. Keep missing checkpoints blank. A logged snapshot overrides an imported count for the same ID and minute. Use `--map views_24h="24 hour plays"` to match another header. The replay command reads both sources without changing either.
+
 Add a pre-publication predictor score in a separate column such as `higgsfield_score`. Keep filenames, paths and captions free of performance clues. Use absolute local video paths for blind comparisons. Keep at least two older eligible results before the first video you want to score. Rebuilding the queue after the history or mapping changes archives old judgments separately.
 
 For a valid import, follow these conventions.

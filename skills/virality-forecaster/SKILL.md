@@ -16,6 +16,7 @@ Help the creator decide what to publish or change. Judge the creative from evide
 | Does this idea or script work? | C. Review a script |
 | I posted an hour ago. Is it taking off? | D. Update from early results |
 | It finished the week at 18,400 views. | E. Resolve and score |
+| How well do my first-day counts predict the week? | F. Replay past updates |
 | Can you beat another predictor? | F. Measure accuracy |
 
 Use the shortest relevant path. If someone provides early or final results, go straight to D or E. Do not retroactively log a pre-post forecast. For a quick critique, lead with the actionable edit.
@@ -97,7 +98,7 @@ VF snapshot --data D --video-id moka-v1 --age-min 60 --views 1400 --shares 22 --
 VF nowcast --data D --video-id moka-v1
 ```
 
-Give measured pace against same-age posts separately from comparisons with final counts. Fewer than five comparable posts with both early and final counts means no projected final total. Report only what the command supports. The original view goal carries forward, or supply `--goal 10K`. Ask for the next relevant checkpoints at 1h, 3h, 24h and the agreed final horizon.
+Give measured pace against same-age posts separately from comparisons with final counts. Fewer than five comparable posts with both early and final counts means no projected final total. With 10+ comparable posts, TikTok updates around day one for a seven-day horizon also use growth from similar starts. Report how many were used when available. Report only what the command supports. The original view goal carries forward, or supply `--goal 10K`. Ask for the next relevant checkpoints at 1h, 3h, 24h and the agreed final horizon.
 
 ## E. Resolve and score
 
@@ -111,6 +112,19 @@ VF scoreboard --data D
 Report whether the goal was hit and the result fell inside the original 80% interval. Include available sample sizes, rank correlation with interval, Brier score against the base rate (lower is better) and interval coverage. Early updates have a separate record by checkpoint. Identify small samples or one-sided outcomes. One miss cannot establish accuracy.
 
 ## F. Measure accuracy
+
+### Replay past updates
+
+For an export with early and final counts, confirm a common final horizon. Use dated rows with `video_id`, `posted_at`, `views_24h` and final `views`, or previously logged snapshots. The same file can include `views_1h` and `views_3h`. Keep the creator's live folder separate when testing a new export.
+
+```sh
+VF profile --data D --platform tiktok --history dated.csv --min-age-days 7
+VF backtest-nowcast --data D --age-min 1440
+```
+
+Set the actual platform and horizon. With an existing profile, run the second command alone. This read-only replay tests historical updates from early views, excluding draft judgments. Report the eligible count, mean absolute log error, 80% coverage and interval score. Lower error and interval score are better. Coverage should be close to 80%. Name the comparison only when printed. Keep day-one evidence separate from draft accuracy and avoid claiming accuracy for an individual account from a public benchmark.
+
+### Blind creative comparison
 
 Use the account's scoreboard or latest blind comparison. If none exists, describe the starting reliability as an assumption and offer a blind comparison. Use [the evidence notes](references/evidence.md) for limitations, check time-sensitive product claims before repeating them, and keep studies on other platforms separate from this skill's performance.
 
@@ -127,7 +141,7 @@ Judge each video in `D/blind/queue.json` from its own analysis and the rubric. K
 VF backtest-score --data D --compare higgsfield_score --apply
 ```
 
-Omit `--compare` for a standalone test, or `--apply` for a dry run. Applying stores measured reliability and adds library examples. Report both correlations on the same matched posts, their difference, paired interval and matched sample size. Call fewer than 30 a first read. An interval crossing zero or an undefined correlation supports no winner.
+Omit `--compare` for a standalone test, or `--apply` for a dry run. Applying stores measured reliability and adds library examples. Report both correlations on the same matched posts, their difference, paired interval and matched sample size. Call fewer than 30 a first read. An interval crossing zero or an undefined correlation supports no winner. When the judgment itself shows no clear positive ranking signal, lead with that limitation and the account base rates. Keep creative suggestions separate from claims about performance.
 
 With 30+ complete cases, `--stack higgsfield_score --apply` fits an optional blend. Only use `--external higgsfield_score=62` on a future forecast if the score was actually supplied and the blend improved the matched ranking. Treat leave-one-out results as provisional. To add known examples as anchors alone, use `VF library-add --data D --judge j.json --video-id old-clip --views 41000`.
 

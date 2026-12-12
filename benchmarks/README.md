@@ -1,5 +1,9 @@
 # TikTok validation
 
+## Current 0.5.0 review
+
+Read the [chronological comparison](cycle/README.md), [predeclared rules](cycle/protocol.md), [experiment log](cycle/rounds.md) and [held-out scores](cycle/final.json). The studies below describe earlier versions and different cohorts. Do not add the reported reductions.
+
 ## 0.4.0 compared with 0.3.0
 
 **The improvement was clearest for estimating view counts.** Choosing between drafts is harder. When we compared two posts with the same prior information, the model picked the higher-view post 53.93% of the time with half credit for predicted ties. A 60–65% ranking target remains unmet.

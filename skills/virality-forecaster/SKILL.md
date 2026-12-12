@@ -31,6 +31,12 @@ In commands below, replace `VF` with `python3 <skill-folder>/scripts/vforecast.p
 - Use Python 3.9+ with NumPy for VF. For a video, run `AV --check` once. AV also needs ffmpeg, ffprobe and Pillow. Use a supplied transcript with `--transcript-file`, or optional local speech recognition if available. Models may download on first use. Use `--transcribe off` for offline analysis. For speech in Arabic or Romanian, for example, use `--language ar` or `--language ro` with a suitable multilingual model.
 - If a script cannot run, explain the specific limitation and give the useful qualitative feedback supported by the evidence. Never substitute guessed odds.
 
+### Choose a model
+
+Use the default local model for ordinary creator work. For a noncommercial research task, `--model research` runs the bundled numerical fit locally. Use it on the forecast, replay or update as appropriate. Never treat paid campaign advice as research. The public study covers unflagged TikToks of at most 60 seconds with day-seven results. For other platforms or observation windows keep their standard forecast. Separate paid, boosted and organic histories. The research model can use a first-day reading with engagement or fall back to views alone. It omits the draft prior in the day-one calculation.
+
+Use `--model legacy` for the 0.4.0 comparison. Read the method the command actually used. Missing dates, incompatible profiles, confirmed multimedia evidence and external blends can leave the earlier calculation active. For fewer than ten comparable observations, avoid exact odds in the response. State the number of examples and describe the result as provisional. With five matched early posts the research update's 80% interval undercovered in a separate check. Prefer a qualitative pace comparison in that case.
+
 ## A. Forecast a draft
 
 ### 1. Establish the comparison
@@ -46,7 +52,7 @@ VF profile --data D --platform reels --history export.csv
 
 Check ordering, dates, number of settled posts, baseline and warnings. Separate mixed platforms. Map an unrecognized header with `--map views="Video views"`. For a different horizon set `--min-age-days` consistently, for example 1 for 24 hours. Age alone cannot reconstruct past 24-hour views from lifetime counts.
 
-For organic TikToks up to 60 seconds, prefer dated seven-day results with `video_id`, `duration_s`, `views` and the original captions. Keep the 10-post window. With at least ten settled posts the model can use the creator's recent history. Include older posts if available so F can check it. Omit optional inputs you cannot verify. Keep the original estimate for unsupported profiles.
+For organic TikToks up to 60 seconds, prefer dated seven-day results with `video_id`, `duration_s`, `views` and the original captions. Keep the 10-post window. The local model uses a wider median-based forecast at 3–9 posts and weighted comparable results from ten onward. Include older posts if available so F can check it. Omit optional inputs you cannot verify. Keep the original estimate for unsupported profiles.
 
 With fewer than three usable results for a metric, give creative feedback. If useful, label the printed percentile as a rough general comparison. Omit account odds, account rank and numeric ranges. Continue without waiting for optional history.
 
@@ -78,7 +84,7 @@ VF forecast --data D --judge D/judgments/moka-v1.json --goal 10K --set stop_powe
 
 The first command logs the original forecast. Use `--no-log` for practice or a preview. The second ranks individual fixes by their change in percentage points for the goal, or for beating baseline if no goal is set. The third tests a combined scenario. Both previews leave the log unchanged. Reuse the same judges, video ID, target, external scores and goal throughout. Run only the comparisons that help the creator.
 
-When a creator adjustment appears, explain how the median changed and give a relevant earlier example if useful. Use `--no-creator --no-log` to preview the original estimate. The model tests visual and audio matching on earlier posts before using it. Similar colors and sounds alone say little about meaning. Report a retention curve only when VF has measured precedents. Describe it as an estimate from similar clips, give the sample size and stop at the last supported second. A steep drop suggests a moment to inspect. Repeated captions or music on one account cannot establish a platform trend.
+When a creator adjustment appears, explain how the median changed and give a relevant earlier example if useful. Use `--model legacy --no-log` for the previous version, or `--no-creator --no-log` to remove creator matching altogether. The model tests visual and audio matching on earlier posts before using it. Similar colors and sounds alone say little about meaning. Report a retention curve only when VF has measured precedents. Describe it as an estimate from similar clips, give the sample size and stop at the last supported second. A steep drop suggests a moment to inspect. Repeated captions or music on one account cannot establish a platform trend.
 
 Treat edit estimates as conditional on your proposed scores. Never add separate gains or present the estimates as measured effects. If changes are small, favor the simplest useful edit and suggest a one-variable test. If the creator changes the cut, inspect that actual version before making a new forecast.
 
@@ -107,7 +113,7 @@ VF nowcast --data D --video-id moka-v1
 
 For a day-one update, include the earlier count from the posting date only when it was actually observed. For example, use `VF snapshot --data D --video-id moka-v1 --age-min 1440 --views 8000 --views-day0 3500 --shares 35`. Keep engagement totals at the same checkpoint. If the creator instead has exact one-hour or three-hour readings for this post and its history, record those separately and use `--growth-start 60` or `180` on both the replay and the update. Never substitute one time window for another.
 
-Give measured pace against same-age posts separately from comparisons with final counts. Fewer than five comparable posts with both early and final counts means no projected final total. With 10+ comparable posts, TikTok updates around day one for a seven-day horizon also use growth from similar starts. Report how many were used when available. Report only what the command supports. The original view goal carries forward, or supply `--goal 10K`. Ask for the next relevant checkpoints at 1h, 3h, 24h and the agreed final horizon.
+Give measured pace against same-age posts separately from comparisons with final counts. Fewer than five comparable posts with both early and final counts means no projected final total. With 10+ comparable posts, TikTok updates around day one for a seven-day horizon also use growth from similar starts. Report how many were used when available. Report only what the command supports. For research updates, report which measurements the fit actually used and whether it omitted the draft prior. The original view goal carries forward, or supply `--goal 10K`. Ask for the next relevant checkpoints at 1h, 3h, 24h and the agreed final horizon.
 
 ## E. Resolve and score
 
@@ -124,7 +130,7 @@ VF automatically refreshes future judge reliability when five distinct posts hav
 
 ### Replay drafts
 
-For dated seven-day TikTok views, import the history as in A, then run `VF backtest-drafts --data D`. This compares the account adjustment with the earlier method, holding the judgment neutral on the same videos. Report the two errors, eligible count and how often media contributed. Treat fewer than 30 eligible drafts as preliminary. If the adjusted error is higher, prefer `--no-creator` for this account until more results arrive. Use the scoreboard for actual logged forecasts with judgments. A replay cannot measure the effect of an edit.
+For dated seven-day TikTok views, import the history as in A, then run `VF backtest-drafts --data D`. This compares the account adjustment with the earlier method, holding the judgment neutral on the same videos. Compare the reported errors for the chosen model, 0.4.0 and the recent median. Give the eligible count and report sparse and established groups separately. Treat fewer than 30 eligible drafts as preliminary. If the adjusted error is higher, prefer the better-supported simpler method for this account, using `--model legacy` when it wins until more results arrive. Use the scoreboard for actual logged forecasts with judgments. A replay cannot measure the effect of an edit.
 
 ### Replay past updates
 
@@ -160,6 +166,6 @@ With 30+ complete cases, `--stack higgsfield_score --apply` fits an optional ble
 
 ## Respond to the creator
 
-Lead with the decision and strongest observation. For a low-confidence forecast, describe the gap from usual before listing percentages. Pair each pre-post probability with its model base rate. Include the platform, horizon, typical result, median and 80% range when available. Put the user's goal first. Explain the confidence limit in plain language.
+Lead with the decision and strongest observation. For a low-confidence forecast, describe the gap from usual before listing percentages. When the history supports numerical odds, pair each pre-post probability with its model base rate. Include the platform, horizon, typical result, median and 80% range when available. Put the user's goal first. Explain the confidence limit in plain language.
 
 Show the most useful change at a timestamp or line, with its hypothetical effect if available. Mention blind spots and the next checkpoint. Keep the full six scores in the judgment and share them with the evidence when requested. Use [the methodology](references/methodology.md) for questions about the math. Run `VF <command> --help` for options.

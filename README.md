@@ -22,7 +22,15 @@ The forecast median is **8,600 views** with an 80% interval of **3,300 to 18,000
 
 The first edit to try is cutting the six-second stretch to two seconds. If that moves the hold score from 4.5 to 5.5, the model increases the chance of hitting 10K by 2.0 percentage points. Improving the first frame from 5.5 to 6 moves it by 1.2 points in a separate scenario. Both estimates depend on the assumed scores. Test one change at a time to measure what works.
 
-## What changed in 0.4.0
+## What changed in 0.5.0
+
+- **Default account model.** Recent comparable TikToks have more influence. With only 3–9 earlier posts the model uses a median and a wider range. The default day-one update stays on the 0.4.0 calculation.
+- **Optional research model.** For noncommercial research on organic TikToks, use `--model research` for the strongest measured forecasts. It estimates the low, middle and high outcomes separately. It runs on your computer using the bundled numerical trees. No training package, web request or upload is required.
+- **Check the tradeoff.** Use `--model legacy` for the exact 0.4.0 approach on the same inputs. Replays compare the errors on earlier posts. Declared organic and promoted posts belong in separate profiles.
+
+[Read the locked benchmark](benchmarks/cycle/README.md) · [See the experiments we kept and rejected](benchmarks/cycle/rounds.md) · [Try it on your history](#test-the-creator-model)
+
+### Capabilities retained from 0.4.0
 
 - **Learn from this account.** For seven-day TikTok views, recent results and similar earlier videos can move a draft forecast up or down. See the nearest examples, how the median changed and whether the method worked on previous posts.
 - **Compare footage and sound locally.** Index past clips by ID. The model uses visual and audio similarity in the forecast only when it has beaten both simpler approaches in past replays on the account.
@@ -32,6 +40,8 @@ The first edit to try is cutting the six-second stretch to two seconds. If that 
 Existing account folders work as they are. Rebuild the profile when new posts mature. Previously issued forecasts keep their original numbers. [Check your own account](#test-the-creator-model) or [read the validation results](benchmarks/README.md).
 
 ## Install
+
+For the **0.5.0 review build**, use the ZIP linked above or copy the skill folder from the `creator-forecast-04` branch. The marketplace commands below follow the repository's default branch, which may have an earlier version.
 
 **Claude Code**
 
@@ -99,7 +109,15 @@ python3 "$VF" forecast --data "$D" --judge examples/judge_sample.json --goal 10K
 python3 "$VF" backtest-nowcast --data "$D" --age-min 1440
 ```
 
-The example forecast moves from 8,600 to 6,200 median views, with an 18% chance of reaching 10K against a 28% base rate. The draft replay has only 29 eligible cases. Mean absolute log error falls from 0.21500 to 0.20612 with the judgment held neutral. On 34 day-one updates, the extra early reading makes error worse, from 0.0860 to 0.0919. For this example prefer `nowcast --growth-start off`. Add `--no-creator` to a draft forecast to compare with the original method.
+For this fictional account, the local draft forecast is 7,000 median views and a 31% chance of reaching 10K against a 28% model base rate. On the 29 earlier drafts with at least ten predecessors, mean absolute log error is 0.20300 compared with 0.20612 for 0.4.0 and 0.21033 for the recent median. Seven thinner cases appear separately. These sample numbers illustrate the commands only. With real data, check your own account before choosing a method.
+
+For a **noncommercial research comparison**, keep the example folder and run the following. Choose one profile per platform, distribution type and target horizon. The optional fit is restricted to seven-day TikTok views. It uses measured first-day counters when supplied. If your own earlier results favor the legacy model, use `--model legacy`. Never describe the fitted numbers as a measured edit effect.
+
+```sh
+python3 "$VF" forecast --data "$D" --judge examples/judge_sample.json --goal 10K --no-log --model research
+python3 "$VF" backtest-drafts --data "$D" --model research
+python3 "$VF" backtest-nowcast --data "$D" --age-min 1440 --model research
+```
 
 For a real account, use a unique ID per video. Optionally put past videos named `<video_id>.mp4` in one folder and run the first command below. Run the second for the draft, replacing `my-draft` with its judgment ID. Then rerun the replay and forecast. Keep the data private.
 
@@ -136,19 +154,17 @@ Claude supplies the judgments. The script calculates the probabilities. Read the
 
 ## How accurate is it?
 
-On a separate group of TikTok creators excluded from development, we compared 0.4.0 and 0.3.0 on the same posts. These are reductions in mean absolute error on log-transformed seven-day views.
+We locked the code and parameters after four earlier rolling comparisons, then tested one later TikTok window. The table shows relative reductions in mean absolute error of log₁₀(seven-day views + 1) against 0.4.0. All rows compare matched posts. The draft comparison uses a neutral judgment.
 
-| Forecast | Posts | Creators | Error reduction |
-|---|---:|---:|---:|
-| Before posting, neutral judgment | 45,451 | 2,310 | 3.11% |
-| Day-one update, all eligible posts | 45,453 | 2,533 | 2.43% |
-| Day-one subset with two usable readings and enough matches | 32,081 | 2,100 | 3.84% |
+| Route | Posts / creators | Log error before → after | Reduction (95% interval) | 80% coverage before → after |
+|---|---:|---:|---:|---:|
+| Default local draft | 49,308 / 1,717 | 0.28123 → 0.27569 | 1.97% (1.58–2.37%) | 74.6% → 77.8% |
+| Research draft | 49,308 / 1,717 | 0.28123 → 0.26965 | 4.12% (3.64–4.60%) | 74.6% → 79.5% |
+| Research day-one update | 49,188 / 1,714 | 0.06720 → 0.06383 | 5.01% (2.33–7.01%) | 83.2% → 80.1% |
 
-**Most of the gain before posting came from history.** A simpler history-only correction produced almost identical error. When two posts were given exactly the same history, the model ranked them correctly 53.93% of the time across 162,719 pairs, giving half credit for predicted ties. This is a weak signal for choosing between videos. The large panel has text, duration and music IDs but no footage. The daily observations do not establish exact hourly performance.
+The recent ten-post median scored 0.28830 for drafts. Applying the median of ten past growth rates scored 0.07524 for updates. Calendar observations do not verify exact hours. Ranges were too narrow with only five earlier updates visible. Treat precise probabilities cautiously, particularly for sparse histories. Goal calibration varied by event and account size. The results apply to the unflagged TikTok sample. We cannot infer paid or cross-platform performance, or validate the effect of a specific edit.
 
-In a separate retrospective check on 40 food clips from one account, the combination of frozen creative judgments, history and optional media matching ranked 54% of untied pairs correctly, up from 44% for the judgments alone. The result remains inconclusive. Use the creator's own scoreboard to check real logged forecasts.
-
-[Read the protocols, limitations and reproduction steps](benchmarks/README.md). [Simulations](skills/virality-forecaster/references/methodology.md#9-what-simulation-shows) check the arithmetic under stated assumptions.
+[Study, uncertainty and reproduction](benchmarks/cycle/README.md) · [Full results](benchmarks/cycle/final.json) · [Earlier studies](benchmarks/README.md)
 
 ### Does it beat Higgsfield?
 
@@ -173,13 +189,13 @@ python skills/virality-forecaster/scripts/vforecast.py selftest   # quick statis
 
 Skill test cases for `claude plugin eval` are in `skills/virality-forecaster/evals/`.
 
-After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.4.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
+After changing the runtime or documentation, rebuild and commit the download. The checks compare every bundled file with the source and verify the plugin version. A release tag such as `v0.5.0` runs the tests and attaches the same verified package as `virality-forecaster.zip`.
 
 ```
 .claude-plugin/          plugin and marketplace manifests (Claude Code)
 skills/virality-forecaster/
   SKILL.md               instructions Claude follows
-  scripts/               analyze_video.py, creator_model.py, vforecast.py
+  scripts/               video analysis, forecasting and optional research fit
   references/            rubric, data formats, methodology, evidence
   evals/                 test cases
 examples/                sample history, judge file and pairs file
@@ -197,4 +213,4 @@ Full list with links in [`evidence.md`](skills/virality-forecaster/references/ev
 
 ## License
 
-MIT
+The project code remains MIT. The optional `research_trees.json` fit is supplied for noncommercial research. See [data sources and attribution](benchmarks/cycle/README.md#data-and-timing) for the panel terms. The default local model does not read those parameters.

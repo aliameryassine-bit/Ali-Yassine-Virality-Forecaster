@@ -2,6 +2,19 @@
 
 Use this when a user asks how accurate a prediction can be, why the forecast is so cautious, or how this compares with a tool that prints a virality score. Keep the results of this project separate from published studies.
 
+## Project results for 0.5.0
+
+On February 1–March 13, 2025 publications from creators excluded from this training cycle, the default local draft model lowered mean absolute log₁₀(views + 1) error by 1.97% against 0.4.0. The optional research model lowered it by 4.12% (95% creator bootstrap interval 3.64–4.60%) on 49,308 drafts from 1,717 creators. Research day-one updates reduced error by 5.01% (2.33–7.01%) on 49,188 posts from 1,714 creators. The default day-one method is unchanged.
+
+- The research 80% interval covered 79.5% for drafts and 80.1% for updates. With just five earlier results exposed, day-one coverage dropped to 75.3%. Avoid precise odds when examples are scarce. Real naturally sparse groups were too small for a reliable estimate.
+- Primary Brier losses improved by 2.26% and 10.60% respectively. Research drafts still predicted a 19.4% doubling rate against 17.1% observed. Draft 10K calibration in probability bins deteriorated. At 100K+ followers the day-one goal loss rose about 2%.
+- The comparison used seven-day calendar outcomes on unflagged TikToks up to 60 seconds. It used the original metadata with a neutral draft judgment and no early prior for the update. Exact hours, paid campaigns, other platforms, live judge effects, ranking alternative edits and causal lift remain unverified. Consult the account's own results first.
+- See the [complete comparison and experiment log](https://github.com/aliameryassine-bit/Ali-Yassine-Virality-Forecaster/tree/creator-forecast-04/benchmarks/cycle). Those results are separate from the earlier populations below.
+
+### Research model provenance
+
+The optional `scripts/research_trees.json` contains numerical splits and leaf values from quantile regressions fitted to aggregate signals. Use this fit for noncommercial research. Derived from lingbow's [TikTok Creator and Video Engagement (1M)](https://huggingface.co/datasets/lingbow/tiktok-video-engagement-1m/tree/44d4b684f2d213941dae5928fc111cf4ab6cd257), excluding the authors in the [200K panel](https://huggingface.co/datasets/lingbow/tiktok-video-engagement-200k/tree/ef0da889e05dea58754bc0ce2d0e2ed6b697fdf2), supplied under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). The transformation used earlier observed counts and numerical summaries of content and history. No source footage, text, account IDs or individual rows are bundled. The studies cite Zhang, W., Xie, Y., and Wang, L. (2026), [When Does Trend-Following Pay Off? Evidence from Trending Content and Hashtag Use](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7371418). The default local model runs without this fit.
+
 ## Project results for 0.4.0
 
 - **Pre-publication level.** In a separate TikTok sample, the new forecast reduced mean absolute log error by 3.11% relative to 0.3.0 on 45,451 posts from 2,310 creators. The judgment was neutral on both sides. A history-only correction produced nearly identical error. An improvement in view estimates does not imply reliable creative selection.

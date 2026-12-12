@@ -97,6 +97,7 @@ Use one row per published post from one account and platform at a consistent hor
 | `video_id` | video_id, id, video id, post id |
 | `posted_at` | posted_at, date, posted, post time, publish time, published, created, create time, time, post date, publish date, date posted |
 | `platform` | platform |
+| Distribution flags | `is_ads`, `is_ad`, `is_boosted`, `boosted` or `distribution`. Use organic or paid consistently. Keep an unlabelled campaign separate when you know it was promoted. |
 | `duration_s` | duration_s, duration, video duration, length, video length (seconds or m:ss) |
 | `views` | views, video views, plays, play count, view count, video plays |
 | `likes` | likes, like count, hearts |
@@ -115,6 +116,8 @@ Use one row per published post from one account and platform at a consistent hor
 | `video_path` | video_path, file, path, video file, filename |
 
 A row such as `clip01,2025-01-03,3530,4210` under `video_id,posted_at,views_24h,views` records 3,530 views at 24 hours and 4,210 at the agreed final horizon. Keep missing checkpoints blank. A logged snapshot overrides an imported count for the same ID and minute. Use `--map views_24h="24 hour plays"` to match another header. The replay command reads both sources without changing either.
+
+In 0.5.0, `forecast`, `nowcast`, `backtest-drafts` and `backtest-nowcast` accept `--model local` (default), `--model legacy` (0.4.0) or `--model research` (noncommercial). A fitted draft's `creator_model.knots` are neutral 10th, 50th and 90th percentiles in log₁₀(views + 1). Read the output `quantiles` for the judged result. The day-one `panel` codes U3w, U4 and U9 mean views only, two readings, and views with engagement respectively. An unavailable observation is always distinct from a measured zero.
 
 For automatic creator comparisons use one dated row per organic TikTok, seven-day `views`, duration in (0, 60] seconds and a default window of 10. Include the original caption and other creative fields where available. To index earlier media, name each file after its exact `video_id`, for example `clip01.mp4`. Run `analyze_video.py --index-dir videos --out D/analysis` on a single directory of MP4, MOV, M4V or WebM files. This replaces each matching `features.json` without transcription. A single clip can instead use `analyze_video.py clip01.mp4 --features-only --out D/analysis/clip01` with an optional `--transcript-file`. A duration and transcript supplied directly take precedence over indexed fields.
 

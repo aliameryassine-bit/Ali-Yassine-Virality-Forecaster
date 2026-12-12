@@ -70,7 +70,23 @@ The signal and the outcome are modelled as jointly normal with correlation `r`, 
 
 For `--edits`, apply each proposed change separately to the original judgment and recompute the forecast with the same reliability and baseline. Sort by the change in percentage points on the view goal or, without a goal, on beating baseline. A proposed shift in a sub-score is subjective. Testing it on viewers is the way to measure its effect. Use `--set` for combined changes.
 
-### Creator adjustment before posting
+### Default draft model in 0.5.0
+
+The default local estimator targets seven-day views on dated organic TikToks with a ten-post baseline, a measured duration up to 60 seconds and a distinct draft ID. Use a single account and separate distribution type. Its empirical distribution replaces the legacy location adjustment when eligible. Preserve the earlier multimedia option when it has qualified on account replays. Scripts, storyboards, missing durations, a zero reliability estimate, active external blends and other platforms keep their previous behavior.
+
+With 3–9 earlier settled posts use equal weights. With ten or more, consider up to 30. Halve the weight every twelve posts and multiply by `1 + 2 exp(−7d) + 6J + 3M`. Here `d` is the absolute difference in log₁₀(duration + 1), `J` the overlap of word sets divided by their union, and `M` is 0.6 for an identical known music ID or zero. The words come from the supplied caption, overlay and available transcript. Interpolate the 10th, 50th and 90th percentiles of earlier log views at the middle of each observation's cumulative weight.
+
+Keep the median. Blend the lower and upper distances from the median toward 0.35 and 0.45 log units respectively. Give the observed distances weight `n / (n + 10)`. Widen both by 25% below ten observations. In live use, a dated row exactly on the settlement boundary can delay the new method until the following calendar day. When fewer than three settled posts exist, omit account odds and numeric ranges.
+
+### Optional research fit
+
+Choose `--model research` for noncommercial analysis. Three boosted tree ensembles estimate the 10th, 50th and 90th percentiles. The draft model uses up to 60 settled posts and predicts differences from the latest ten-post median. It sees history levels, spread, drift, post ages, duration, and past views associated with similar text or music. It uses no follower counts, account identity or engagement on the unpublished draft. This option is separate from the creator's own online reliability record.
+
+The two new draft estimators use one normal curve with a different scale on each side of the median. Each scale equals its fitted side distance divided by the standard normal 90th percentile. A judgment moves the standardized location by `r × z`. The neutral fit already estimates a predictive interval, so do not narrow it a second time for the judge. Reuse the account's original thresholds and base rates. Any supplemental movement from a creative judgment, context or edit score is a modeling assumption. The held-out study measured the neutral case.
+
+### Legacy creator adjustment before posting
+
+Use `--model legacy` to reproduce the following 0.4.0 calculation. The default keeps it available for eligible media matches. `--no-creator` bypasses both adjustments.
 
 For a finished organic TikTok, estimate a local correction to the seven-day view forecast. Use a dated, settled history, a 10-post window and a distinct draft ID. The draft and the latest 10–30 usable posts need positive durations up to 60 seconds. Missing evidence, a zero reliability estimate, `--no-creator`, or a fitted external blend in use leaves the original estimate intact. The skill fits the following model using only this account.
 
@@ -122,6 +138,12 @@ At 1,440 minutes on the seven-day TikTok profile, pair a posting-date observatio
 For up to 120 recent matched posts, compare log day-one views and log growth between readings with weights 2 and 3. Optionally compare log ratios for likes, shares plus saves, and comments with weights 0.6, 0.35 and 0.15. Use base-10 logs with one added to each count. Require complete data for each included channel across the matched set. Use the nearest `floor(n^0.6)` examples by weighted absolute distance, constrained to 5–20 plus ties.
 
 Let `P(q)` be the original day-one log forecast at quantile q and `N(q)` the log of current views plus one, increased by the matched day-one to final log growth quantile. The new estimate is `0.5 × (P(q) + N(q)) + 0.2 × (N(0.5) − P(0.5))`, floored at the current log count. This moves the median 70% of the way to the neighbor median and averages the two spreads. Use the same curve for probabilities. Only the posting-date and day-one combination has a large public test, with calendar observations.
+
+### Optional day-one research update
+
+For a 1,440-minute snapshot on a dated seven-day TikTok profile, `--model research` estimates growth from up to 60 earlier exact pairs. Require at least five. Use the views-only fit when detailed inputs are missing. If the posting-date observation and five earlier pairs exist, use the two-count fit. If all four current engagement counts and at least five complete earlier engagement rows are available, use the richer fit. The latter can handle missing posting-date counts. Choose the usual update for other ages, paid histories, other platforms, unavailable histories or explicitly selected hourly starts.
+
+Write `x = log₁₀(day-one views + 1)`. The trees estimate quantiles of `ln(max(0, log₁₀(day-seven views + 1) − x) + 0.02)`. They use log levels, past growth dispersion, rank among prior starts and available early ratios. Expand the two fitted distances by 5% on that scale. Sort crossing estimates and keep a minimum side distance of 0.02. Apply the same two-sided curve for all probabilities and intervals. Exponentiate each quantile, subtract 0.02 and floor the increment at zero before adding it to x. The model omits the prior judgment. Goals already reached have probability one. Missing observations never substitute for a zero count.
 
 ### Historical replay
 
